@@ -15,6 +15,8 @@ describe('AI 指令生成', () => {
             expect(entry.content).toContain('4 个空格');
             expect(entry.content).toContain('ESLint');
             expect(entry.content).toContain('npm run lint');
+            expect(entry.content).toContain('import map');
+            expect(entry.content).toContain('npm workspace');
             expect(entry.content).toContain('Excel 是唯一玩法数据源');
             expect(entry.content).toContain('只依赖公开端口');
         }
