@@ -15,7 +15,6 @@ export interface ConfigPipelineOptions {
     readonly tablesRoot?: string;
     readonly outputRoot?: string;
     readonly typesPath?: string;
-    readonly manifestPath?: string;
 }
 
 export interface ConfigPipelineReport {
@@ -63,22 +62,32 @@ export class ConfigPipeline {
         }
 
         const generatedFiles: string[] = [];
+        const tablesByBundle = new Map<string, ConfigTableData[]>();
         for (const table of tables) {
             const bundle = table.tableKey.startsWith('shared.') ? 'config-common' : 'config-arpg';
             const relativeOutput = table.tableKey.replaceAll('.', '/');
             const outputPath = join(
                 this.getOutputRoot(),
                 bundle,
-                'config',
+                'tables',
                 `${relativeOutput}.json`,
             );
             await this.write(outputPath, this.json.generate(table.rows));
             generatedFiles.push(outputPath);
+
+            const bundleTables = tablesByBundle.get(bundle) ?? [];
+            bundleTables.push(table);
+            tablesByBundle.set(bundle, bundleTables);
+        }
+
+        for (const [bundle, bundleTables] of tablesByBundle) {
+            const manifestPath = join(this.getOutputRoot(), bundle, 'manifest.json');
+            await this.write(manifestPath, this.manifest.generate(bundleTables));
+            generatedFiles.push(manifestPath);
         }
 
         await this.write(this.getTypesPath(), this.types.generate(tables));
-        await this.write(this.getManifestPath(), this.manifest.generate(tables));
-        generatedFiles.push(this.getTypesPath(), this.getManifestPath());
+        generatedFiles.push(this.getTypesPath());
 
         return {
             tableCount: tables.length,
@@ -149,20 +158,6 @@ export class ConfigPipeline {
                 'generated',
                 'config',
                 'ConfigTypes.ts',
-            )
-        );
-    }
-
-    private getManifestPath(): string {
-        return (
-            this.options.manifestPath ??
-            join(
-                this.options.projectRoot,
-                'assets',
-                'bundles',
-                'config-common',
-                'config',
-                'manifest.json',
             )
         );
     }
