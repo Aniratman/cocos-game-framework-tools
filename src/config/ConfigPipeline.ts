@@ -1,0 +1,191 @@
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+
+import { ConfigDiscovery } from './discover/ConfigDiscovery';
+import { WorkbookReader } from './excel/WorkbookReader';
+import { ConfigManifestGenerator } from './generate/ConfigManifestGenerator';
+import { ConfigTypeGenerator } from './generate/ConfigTypeGenerator';
+import type { ConfigTableData } from './generate/ConfigTypeGenerator';
+import { TableJsonGenerator } from './generate/TableJsonGenerator';
+import { CellConverter } from './validate/CellConverter';
+import { ReferenceValidator } from './validate/ReferenceValidator';
+
+export interface ConfigPipelineOptions {
+    readonly projectRoot: string;
+    readonly tablesRoot?: string;
+    readonly outputRoot?: string;
+    readonly typesPath?: string;
+    readonly manifestPath?: string;
+}
+
+export interface ConfigPipelineReport {
+    readonly tableCount: number;
+    readonly rowCount: number;
+    readonly generatedFiles: readonly string[];
+}
+
+/**
+ * Excel 配置校验与导出流水线。
+ *
+ * 调用示例：`new ConfigPipeline({ projectRoot: process.cwd() }).export()`。
+ * 注意事项：所有业务数值只来源于 Excel；写入目标必须在项目根目录内。
+ */
+export class ConfigPipeline {
+    private readonly discovery = new ConfigDiscovery();
+    private readonly reader = new WorkbookReader();
+    private readonly converter = new CellConverter();
+    private readonly validator = new ReferenceValidator();
+    private readonly json = new TableJsonGenerator();
+    private readonly types = new ConfigTypeGenerator();
+    private readonly manifest = new ConfigManifestGenerator();
+
+    public constructor(private readonly options: ConfigPipelineOptions) {}
+
+    public async check(): Promise<ConfigPipelineReport> {
+        const tables = await this.loadTables();
+        const validation = this.validator.validate(tables);
+        if (!validation.ok) {
+            throw new Error(validation.issues.map((issue) => issue.message).join('\n'));
+        }
+
+        return {
+            tableCount: tables.length,
+            rowCount: tables.reduce((total, table) => total + table.rows.length, 0),
+            generatedFiles: [],
+        };
+    }
+
+    public async export(): Promise<ConfigPipelineReport> {
+        const tables = await this.loadTables();
+        const validation = this.validator.validate(tables);
+        if (!validation.ok) {
+            throw new Error(validation.issues.map((issue) => issue.message).join('\n'));
+        }
+
+        const generatedFiles: string[] = [];
+        for (const table of tables) {
+            const bundle = table.tableKey.startsWith('shared.') ? 'config-common' : 'config-arpg';
+            const relativeOutput = table.tableKey.replaceAll('.', '/');
+            const outputPath = join(
+                this.getOutputRoot(),
+                bundle,
+                'config',
+                `${relativeOutput}.json`,
+            );
+            await this.write(outputPath, this.json.generate(table.rows));
+            generatedFiles.push(outputPath);
+        }
+
+        await this.write(this.getTypesPath(), this.types.generate(tables));
+        await this.write(this.getManifestPath(), this.manifest.generate(tables));
+        generatedFiles.push(this.getTypesPath(), this.getManifestPath());
+
+        return {
+            tableCount: tables.length,
+            rowCount: tables.reduce((total, table) => total + table.rows.length, 0),
+            generatedFiles,
+        };
+    }
+
+    private async loadTables(): Promise<readonly ConfigTableData[]> {
+        const sources = await this.discovery.discover(this.getTablesRoot());
+        const tables: ConfigTableData[] = [];
+
+        for (const source of sources) {
+            let sheets;
+            try {
+                sheets = await this.reader.read(source.source.workbookPath);
+            } catch (error: unknown) {
+                const message = error instanceof Error ? error.message : String(error);
+                throw new Error(`Failed to read ${source.source.relativePath}: ${message}`);
+            }
+            for (const sheet of sheets) {
+                const folder = source.source.relativePath.split('/').slice(0, -1).join('.');
+                const tableKey = `${folder}.${sheet.name}`;
+                const schema = Object.fromEntries(
+                    sheet.fields.map((field, index) => [field, sheet.types[index] ?? 'string']),
+                );
+                const rows = sheet.rows.map((row, rowIndex) => {
+                    const converted: Record<string, unknown> = {};
+                    for (const [field, type] of Object.entries(schema)) {
+                        const value = this.converter.convert(type, row[field]);
+                        if (!value.ok) {
+                            throw new Error(
+                                `${source.source.relativePath}/${sheet.name} row ${rowIndex + 4} field ${field}: ${value.message}`,
+                            );
+                        }
+                        converted[field] = value.value;
+                    }
+                    return converted;
+                });
+
+                assertUniqueIds(tableKey, rows);
+                tables.push({
+                    tableKey,
+                    rows,
+                    schema,
+                });
+            }
+        }
+
+        return tables;
+    }
+
+    private getTablesRoot(): string {
+        return this.options.tablesRoot ?? join(this.options.projectRoot, 'configs', 'tables');
+    }
+
+    private getOutputRoot(): string {
+        return this.options.outputRoot ?? join(this.options.projectRoot, 'assets', 'bundles');
+    }
+
+    private getTypesPath(): string {
+        return (
+            this.options.typesPath ??
+            join(
+                this.options.projectRoot,
+                'assets',
+                'scripts',
+                'generated',
+                'config',
+                'ConfigTypes.ts',
+            )
+        );
+    }
+
+    private getManifestPath(): string {
+        return (
+            this.options.manifestPath ??
+            join(
+                this.options.projectRoot,
+                'assets',
+                'bundles',
+                'config-common',
+                'config',
+                'manifest.json',
+            )
+        );
+    }
+
+    private async write(path: string, content: string): Promise<void> {
+        await mkdir(dirname(path), { recursive: true });
+        await writeFile(path, content, 'utf8');
+    }
+}
+
+function assertUniqueIds(
+    tableKey: string,
+    rows: readonly Readonly<Record<string, unknown>>[],
+): void {
+    const ids = new Set<string>();
+    for (const row of rows) {
+        const id = row.id;
+        if (typeof id !== 'string' || id.length === 0) {
+            throw new Error(`${tableKey} contains a row without a string id`);
+        }
+        if (ids.has(id)) {
+            throw new Error(`${tableKey} contains duplicate id: ${id}`);
+        }
+        ids.add(id);
+    }
+}

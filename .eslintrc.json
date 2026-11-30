@@ -1,0 +1,89 @@
+{
+    "root": true,
+    "parser": "@typescript-eslint/parser",
+    "parserOptions": {
+        "ecmaVersion": 2022,
+        "sourceType": "module"
+    },
+    "plugins": ["@typescript-eslint", "import"],
+    "extends": ["eslint:recommended", "plugin:@typescript-eslint/recommended", "prettier"],
+    "env": {
+        "node": true,
+        "es2022": true
+    },
+    "settings": {
+        "import/parsers": {
+            "@typescript-eslint/parser": [".ts", ".d.ts"]
+        },
+        "import/resolver": {
+            "typescript": {
+                "alwaysTryTypes": true,
+                "project": ["./tsconfig.json"]
+            },
+            "node": {
+                "extensions": [".ts", ".d.ts", ".js", ".json"]
+            }
+        }
+    },
+    "rules": {
+        "@typescript-eslint/no-explicit-any": "error",
+        "@typescript-eslint/explicit-member-accessibility": [
+            "warn",
+            {
+                "accessibility": "explicit"
+            }
+        ],
+        "@typescript-eslint/no-unused-vars": [
+            "warn",
+            {
+                "argsIgnorePattern": "^_",
+                "varsIgnorePattern": "^_"
+            }
+        ],
+        "eqeqeq": ["error", "smart"],
+        "no-var": "error",
+        "prefer-const": "error",
+        "no-debugger": "error",
+        "curly": ["error", "all"],
+        "max-len": [
+            "error",
+            {
+                "code": 120,
+                "ignoreComments": true,
+                "ignoreUrls": true,
+                "ignoreStrings": true,
+                "ignoreTemplateLiterals": true,
+                "ignoreRegExpLiterals": true
+            }
+        ],
+        "max-lines-per-function": [
+            "error",
+            {
+                "max": 80,
+                "skipBlankLines": true,
+                "skipComments": true
+            }
+        ],
+        "import/no-duplicates": "error",
+        "import/no-cycle": ["error", { "maxDepth": 4 }],
+        "import/order": [
+            "warn",
+            {
+                "newlines-between": "always",
+                "alphabetize": {
+                    "order": "asc",
+                    "caseInsensitive": true
+                }
+            }
+        ]
+    },
+    "overrides": [
+        {
+            "files": ["tests/**/*.ts", "vitest.config.ts"],
+            "rules": {
+                "max-lines-per-function": "off"
+            }
+        }
+    ],
+    "ignorePatterns": ["node_modules/", "dist/", ".git/"]
+}
