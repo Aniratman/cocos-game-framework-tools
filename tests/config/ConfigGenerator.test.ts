@@ -27,11 +27,19 @@ describe('配置生成器', () => {
         ];
 
         const types = new ConfigTypeGenerator().generate(tables);
+        const generator = new ConfigTypeGenerator();
+        const tableKeys = generator.generateTableKeys(tables);
+        const idTypes = generator.generateIdTypes(tables);
+        const registry = generator.generateTableRegistry(tables);
         const firstManifest = new ConfigManifestGenerator().generate(tables);
         const secondManifest = new ConfigManifestGenerator().generate(tables);
 
         expect(types).toContain('export interface SkillConfig');
         expect(types).toContain('readonly damageRatio: number;');
+        expect(tableKeys).toContain("'arpg.combat.Skill'");
+        expect(idTypes).toContain('export type SkillId');
+        expect(registry).toContain('arpg.combat.Skill');
+        expect(registry).toContain('SkillConfig');
         expect(firstManifest).toBe(secondManifest);
     });
 });

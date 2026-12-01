@@ -91,6 +91,25 @@ export class ConfigPipeline {
 
         await this.write(this.getTypesPath(), this.types.generate(tables));
         generatedFiles.push(this.getTypesPath());
+        const generatedConfigRoot = dirname(this.getTypesPath());
+        const generatedArtifacts = [
+            {
+                path: join(generatedConfigRoot, 'TableKeys.ts'),
+                content: this.types.generateTableKeys(tables),
+            },
+            {
+                path: join(generatedConfigRoot, 'IdTypes.ts'),
+                content: this.types.generateIdTypes(tables),
+            },
+            {
+                path: join(generatedConfigRoot, 'TableRegistry.ts'),
+                content: this.types.generateTableRegistry(tables),
+            },
+        ];
+        for (const artifact of generatedArtifacts) {
+            await this.write(artifact.path, artifact.content);
+            generatedFiles.push(artifact.path);
+        }
 
         return {
             tableCount: tables.length,
