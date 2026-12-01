@@ -3,12 +3,14 @@ import { dirname, join } from 'node:path';
 
 import { BundleMap, parseBundleMapConfig } from './discover/BundleMap';
 import { ConfigDiscovery } from './discover/ConfigDiscovery';
+import { ConfigSchemaLoader } from './discover/ConfigSchemaLoader';
 import { WorkbookReader } from './excel/WorkbookReader';
 import { ConfigManifestGenerator } from './generate/ConfigManifestGenerator';
 import { ConfigTypeGenerator } from './generate/ConfigTypeGenerator';
 import type { ConfigTableData } from './generate/ConfigTypeGenerator';
 import { TableJsonGenerator } from './generate/TableJsonGenerator';
 import { CellConverter } from './validate/CellConverter';
+import { ConfigSchemaValidator } from './validate/ConfigSchemaValidator';
 import { ReferenceValidator } from './validate/ReferenceValidator';
 
 export interface ConfigPipelineOptions {
@@ -34,6 +36,8 @@ export class ConfigPipeline {
     private readonly reader = new WorkbookReader();
     private readonly converter = new CellConverter();
     private readonly validator = new ReferenceValidator();
+    private readonly schemaLoader = new ConfigSchemaLoader();
+    private readonly schemaValidator = new ConfigSchemaValidator();
     private readonly json = new TableJsonGenerator();
     private readonly types = new ConfigTypeGenerator();
     private readonly manifest = new ConfigManifestGenerator();
@@ -42,10 +46,7 @@ export class ConfigPipeline {
 
     public async check(): Promise<ConfigPipelineReport> {
         const loaded = await this.loadTables();
-        const validation = this.validator.validate(loaded.tables);
-        if (!validation.ok) {
-            throw new Error(validation.issues.map((issue) => issue.message).join('\n'));
-        }
+        await this.validate(loaded.tables);
 
         return {
             tableCount: loaded.tables.length,
@@ -56,10 +57,7 @@ export class ConfigPipeline {
 
     public async export(): Promise<ConfigPipelineReport> {
         const { tables, bundleByTableKey } = await this.loadTables();
-        const validation = this.validator.validate(tables);
-        if (!validation.ok) {
-            throw new Error(validation.issues.map((issue) => issue.message).join('\n'));
-        }
+        await this.validate(tables);
 
         const generatedFiles: string[] = [];
         const tablesByBundle = new Map<string, ConfigTableData[]>();
@@ -126,6 +124,7 @@ export class ConfigPipeline {
         const sources = await new ConfigDiscovery(bundleMap).discover(this.getTablesRoot());
         const tables: ConfigTableData[] = [];
         const bundleByTableKey = new Map<string, string>();
+        const tableKeys = new Set<string>();
 
         for (const source of sources) {
             let sheets;
@@ -138,6 +137,10 @@ export class ConfigPipeline {
             for (const sheet of sheets) {
                 const folder = source.source.relativePath.split('/').slice(0, -1).join('.');
                 const tableKey = `${folder}.${sheet.name}`;
+                if (tableKeys.has(tableKey)) {
+                    throw new Error(`Duplicate table key: ${tableKey}`);
+                }
+                tableKeys.add(tableKey);
                 const schema = Object.fromEntries(
                     sheet.fields.map((field, index) => [field, sheet.types[index] ?? 'string']),
                 );
@@ -175,6 +178,16 @@ export class ConfigPipeline {
         const path = join(this.options.projectRoot, 'configs', 'bundle-map.json');
         const content = await readFile(path, 'utf8');
         return new BundleMap(parseBundleMapConfig(JSON.parse(content) as unknown));
+    }
+
+    private async validate(tables: readonly ConfigTableData[]): Promise<void> {
+        const references = this.validator.validate(tables);
+        const schemas = await this.schemaLoader.load(this.getTablesRoot());
+        const schemaValidation = this.schemaValidator.validate(tables, schemas);
+        const issues = [...references.issues, ...schemaValidation.issues];
+        if (issues.length > 0) {
+            throw new Error(issues.map((issue) => issue.message).join('\n'));
+        }
     }
 
     private getTablesRoot(): string {

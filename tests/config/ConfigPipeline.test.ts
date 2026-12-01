@@ -41,6 +41,24 @@ describe('Config pipeline', () => {
             }),
             'utf8',
         );
+        const schemaPath = join(
+            fixture.directory,
+            'configs',
+            'tables',
+            'custom',
+            'schema',
+            'Config.schema.json',
+        );
+        await mkdir(dirname(schemaPath), { recursive: true });
+        await writeFile(
+            schemaPath,
+            JSON.stringify({
+                tables: {
+                    'custom.test.Config': {},
+                },
+            }),
+            'utf8',
+        );
 
         const report = await new ConfigPipeline({
             projectRoot: fixture.directory,
