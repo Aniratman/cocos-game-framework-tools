@@ -10,6 +10,7 @@ import { ProjectManifestGenerator } from '../project/ProjectManifestGenerator';
 import { ArchitectureVerifier } from '../quality/ArchitectureVerifier';
 import { NamingVerifier } from '../quality/NamingVerifier';
 import { loadSourceFiles } from '../quality/SourceFileLoader';
+import { TypeOnlyImportVerifier } from '../quality/TypeOnlyImportVerifier';
 
 import { CommandDispatcher } from './CommandDispatcher';
 
@@ -141,8 +142,9 @@ async function main(): Promise<void> {
         const root = resolve(options.root ?? process.cwd());
         const files = await loadSourceFiles(root, ['assets/scripts', 'tools/framework/src']);
         const report = new ArchitectureVerifier().verify(files);
-        if (!report.ok) {
-            for (const issue of report.issues) {
+        const typeOnlyImports = new TypeOnlyImportVerifier().verify(files);
+        if (!report.ok || !typeOnlyImports.ok) {
+            for (const issue of [...report.issues, ...typeOnlyImports.issues]) {
                 process.stderr.write(`${issue.code}: ${issue.path}; ${issue.message}\n`);
             }
             return 1;
@@ -170,8 +172,13 @@ async function main(): Promise<void> {
         const files = await loadSourceFiles(root, ['assets/scripts', 'tools/framework/src']);
         const naming = new NamingVerifier().verify(files);
         const architecture = new ArchitectureVerifier().verify(files);
-        if (!naming.ok || !architecture.ok) {
-            for (const issue of [...naming.issues, ...architecture.issues]) {
+        const typeOnlyImports = new TypeOnlyImportVerifier().verify(files);
+        if (!naming.ok || !architecture.ok || !typeOnlyImports.ok) {
+            for (const issue of [
+                ...naming.issues,
+                ...architecture.issues,
+                ...typeOnlyImports.issues,
+            ]) {
                 process.stderr.write(`${issue.code}: ${issue.path}; ${issue.message}\n`);
             }
             return 1;
