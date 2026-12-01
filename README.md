@@ -1,75 +1,212 @@
 # Cocos Game Framework Tools
 
-Cocos Creator 3.8.x 项目的 Excel 配表、资产编号、Bundle 预算和 AI 协同工具链。工具链运行在 Node.js 侧，不进入游戏运行时包体。
+Cocos Creator 项目的 Excel、Schema、配置生成、资产编号、质量检查和 AI 指令工具链。代码运行在 Node.js 侧，不进入游戏包体。
 
-## 能力范围
+## 项目目标
 
-- 递归发现 Excel 工作簿。
-- 读取字段、类型、说明和数据行。
-- 校验主键、字段类型、引用和重复定义。
-- 生成确定性 JSON、运行时类型和 Bundle manifest。
-- 通过位域分配稳定的 32 位资产编号。
-- 检查主包和子包体积预算。
-- 生成 Codex、Claude Code 和 Cursor 工作流指令。
-- 校验 Conventional Commits 命名规则。
+- 让 Excel 成为玩法数值、文本和资源映射的唯一来源。
+- 在导表前验证字段、主键、枚举、外键和唯一性。
+- 生成稳定、可编译、可审计的运行时配置和项目清单。
+- 让命名、架构、资源身份和 Bundle 预算可以自动检查。
+- 让 Codex、Claude Code、Cursor 和开发者共享同一套工作流。
 
-## 项目输入
+## 目录
+
+```text
+tools/framework/
+├─ src/
+│  ├─ ai/          # AI 指令生成
+│  ├─ asset/       # AssetCode 分配和校验
+│  ├─ bundle/      # Bundle 预算
+│  ├─ cli/         # CLI 与命令分发
+│  ├─ config/      # Excel、Schema、校验和生成
+│  ├─ git/         # Commit message 校验
+│  ├─ project/     # Bundle 计划和模块清单生成
+│  └─ quality/     # 命名、架构和类型导入检查
+├─ tests/
+├─ package.json
+└─ tsconfig.json
+```
+
+## 配置输入
 
 ```text
 configs/
 ├─ tables/
-│  ├─ shared/
-│  └─ arpg/
-├─ identity/
-│  └─ AssetCodeRegistry.json
-└─ bundles/
-   └─ *.json
+│  ├─ <namespace>/
+│  │  ├─ <Workbook>.xlsx
+│  │  └─ schema/<Workbook>.schema.json
+├─ identity/AssetCodeRegistry.json
+├─ bundle-map.json
+└─ project-manifest.json
 ```
 
-当前配表约定：
+### 多 Sheet 工作簿
 
-- 第 1 行字段名，使用 camelCase。
-- 第 2 行类型。
-- 第 3 行中文说明。
-- 第 4 行开始为数据。
-- 每个 Sheet 必须有唯一 `id`。
+- 工作簿可以包含同一业务域的多个 Sheet。
+- Sheet 名使用 PascalCase。
+- TableKey 由目录命名空间和 Sheet 名构成，例如 `arpg.combat.Skill`。
+- 每个 Sheet 必须有唯一字符串主键 `id`。
+
+### Excel 行结构
+
+| 行  | 内容              |
+| --- | ----------------- |
+| 1   | 字段名，camelCase |
+| 2   | 字段类型          |
+| 3   | 中文说明          |
+| 4+  | 数据              |
+
+支持的基础类型：
+
+- `string`
+- `int`
+- `number`
+- `bool`
+- `string[]`
+- `int[]`
+- `ref:<TableKey>`
+- `asset:<AssetType>`
+
+## Schema
+
+Schema 使用 JSON，按 TableKey 声明约束：
+
+```json
+{
+    "tables": {
+        "arpg.combat.Skill": {
+            "fields": {
+                "shape": {
+                    "enum": ["self", "arc", "line", "circle"]
+                },
+                "weaponId": {
+                    "ref": "arpg.combat.Weapon"
+                },
+                "cooldown": {
+                    "min": 0
+                }
+            },
+            "unique": [["id"]]
+        }
+    }
+}
+```
+
+当前支持：
+
+- 全表 Schema 覆盖检查。
+- 字段是否存在。
+- 枚举。
+- 外键。
+- 固定数值范围。
+- 同行字段范围和选项，例如 `minField`、`maxField`、`inField`。
+- 复合唯一键。
+
+`config:check` 和 `config:export` 都会执行 Schema 校验。
+
+## 配置流水线
+
+1. 读取 `configs/bundle-map.json`，确定配置输出 Bundle 和加载阶段。
+2. 递归发现 Excel 工作簿。
+3. 读取字段、类型、说明和数据行。
+4. 转换单元格并校验唯一主键。
+5. 执行外键、枚举、范围和唯一键校验。
+6. 生成每张表的确定性 JSON。
+7. 生成 Bundle manifest。
+8. 生成运行时类型和配置索引。
 
 ## 生成物
 
 ```text
-assets/
-├─ bundles/
-│  ├─ config-common/
-│  │  ├─ manifest.json
-│  │  └─ tables/shared/
-│  └─ config-arpg/
-│     ├─ manifest.json
-│     └─ tables/arpg/
-└─ scripts/generated/config/
-   └─ ConfigTypes.ts
+assets/bundles/<bundle>/
+├─ manifest.json
+└─ tables/<namespace>/<Sheet>.json
+
+assets/scripts/generated/
+├─ config/ConfigTypes.ts
+├─ config/TableKeys.ts
+├─ config/IdTypes.ts
+├─ config/TableRegistry.ts
+├─ project/BundleLoadPlan.ts
+└─ project/ProjectManifest.ts
 ```
 
-生成文件由工具链维护，禁止手工修改。
+生成目录禁止手工修改。失败时必须停止生成，不留下半成品。
+
+## 项目清单
+
+`configs/project-manifest.json` 声明：
+
+- 启用模块及依赖。
+- Bundle 加载阶段。
+- 运行时需要生成的模块注册顺序。
+
+`project:generate` 输出 Bundle 加载计划和模块清单，项目组合根只消费生成结果。
+
+## AssetCode
+
+- 通过位域布局分配稳定的 32 位资产编号。
+- 编号由 `configs/identity/AssetCodeRegistry.json` 维护。
+- 新编号只能通过 `asset:allocate` 分配。
+- 编号不得复用，分类或布局变更必须提供迁移。
+- 运行时只通过 `AssetCodeCodec` 编解码，不直接在业务代码中做位运算。
+
+## 质量检查
+
+### 命名
+
+- TypeScript 文件名使用 PascalCase，入口文件 `index.ts` 和 `version.ts` 例外。
+- 禁止 `I`、`E`、`T` 类型前缀。
+
+### 架构
+
+- 禁止深层模块导入、通配别名和 `db://` 静态导入。
+- 禁止领域层导入 `cc`。
+- 禁止在微信适配器之外直接访问 `wx`。
+- 禁止 `import type` 绑定用于构造、调用、继承或普通值导出。
+
+### Bundle
+
+- 校验主包大小。
+- 统计分包。
+- 检查预算和非预期资源。
 
 ## 常用命令
+
+在工具仓库内：
 
 ```powershell
 npm run verify
 npm run cli -- config:check --root ../..
 npm run cli -- config:export --root ../..
+npm run cli -- config:watch --root ../..
+npm run cli -- project:generate --root ../..
 npm run cli -- asset:allocate --root ../..
-npm run cli -- verify:commit-message --message "docs: 补充工具链说明"
+npm run cli -- verify:commit-message --message "docs: 更新工具链说明"
 ```
 
-父项目根目录还提供以下快捷命令：
+在游戏项目根目录：
 
 ```powershell
 npm run config:check
 npm run config:export
+npm run config:watch
+npm run project:generate
 npm run asset:allocate
+npm run verify:naming
+npm run verify:architecture
+npm run verify:asset-codes
+npm run verify:bundles
 npm run ai:sync
-npm run verify:commit-message
+npm run verify:all
 ```
+
+## AI 协作
+
+- 人工维护的规则源是游戏项目的 `docs/ai/SourceRules.md`。
+- `ai:sync` 生成 Codex、Claude Code 和 Cursor 指令。
+- 生成入口禁止手改；修改规则后重新执行同步命令。
 
 ## 开发约定
 
@@ -77,11 +214,18 @@ npm run verify:commit-message
 - TypeScript 严格模式。
 - 禁止 `any`。
 - 使用 4 个空格和 Prettier。
-- 生成的 JSON 必须保持稳定字段顺序和 LF 换行。
-- 配置导出失败必须返回非零退出码，不能生成半成品。
+- JSON 使用稳定字段顺序和 LF。
+- CLI 失败返回非零退出码。
+- 新增校验规则必须补充单元测试和失败用例。
 
-## 当前边界
+## 独立验证
 
-工具链目前按 `shared`、`arpg` 前缀决定配置 Bundle，尚未读取项目级 `configs/bundle-map.json`。`TableKeys.ts`、`IdTypes.ts` 和 `TableRegistry.ts` 也尚未生成。问题关闭前，不应把当前版本视为完整配置驱动终版。
+```powershell
+npm run format:check
+npm run lint
+npm run verify:types
+npm test
+npm run verify
+```
 
-完整问题记录见父项目的 `docs/qa/DesignConformanceIssues.md`。
+工具仓库可以独立安装和测试；接入游戏项目后，依赖由根 npm workspace 统一管理。
