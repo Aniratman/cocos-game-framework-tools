@@ -1,6 +1,7 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
+import { BundleMap, parseBundleMapConfig } from './discover/BundleMap';
 import { ConfigDiscovery } from './discover/ConfigDiscovery';
 import { WorkbookReader } from './excel/WorkbookReader';
 import { ConfigManifestGenerator } from './generate/ConfigManifestGenerator';
@@ -30,7 +31,6 @@ export interface ConfigPipelineReport {
  * 注意事项：所有业务数值只来源于 Excel；写入目标必须在项目根目录内。
  */
 export class ConfigPipeline {
-    private readonly discovery = new ConfigDiscovery();
     private readonly reader = new WorkbookReader();
     private readonly converter = new CellConverter();
     private readonly validator = new ReferenceValidator();
@@ -41,21 +41,21 @@ export class ConfigPipeline {
     public constructor(private readonly options: ConfigPipelineOptions) {}
 
     public async check(): Promise<ConfigPipelineReport> {
-        const tables = await this.loadTables();
-        const validation = this.validator.validate(tables);
+        const loaded = await this.loadTables();
+        const validation = this.validator.validate(loaded.tables);
         if (!validation.ok) {
             throw new Error(validation.issues.map((issue) => issue.message).join('\n'));
         }
 
         return {
-            tableCount: tables.length,
-            rowCount: tables.reduce((total, table) => total + table.rows.length, 0),
+            tableCount: loaded.tables.length,
+            rowCount: loaded.tables.reduce((total, table) => total + table.rows.length, 0),
             generatedFiles: [],
         };
     }
 
     public async export(): Promise<ConfigPipelineReport> {
-        const tables = await this.loadTables();
+        const { tables, bundleByTableKey } = await this.loadTables();
         const validation = this.validator.validate(tables);
         if (!validation.ok) {
             throw new Error(validation.issues.map((issue) => issue.message).join('\n'));
@@ -64,7 +64,10 @@ export class ConfigPipeline {
         const generatedFiles: string[] = [];
         const tablesByBundle = new Map<string, ConfigTableData[]>();
         for (const table of tables) {
-            const bundle = table.tableKey.startsWith('shared.') ? 'config-common' : 'config-arpg';
+            const bundle = bundleByTableKey.get(table.tableKey);
+            if (bundle === undefined) {
+                throw new Error(`Missing bundle mapping for ${table.tableKey}`);
+            }
             const relativeOutput = table.tableKey.replaceAll('.', '/');
             const outputPath = join(
                 this.getOutputRoot(),
@@ -96,9 +99,14 @@ export class ConfigPipeline {
         };
     }
 
-    private async loadTables(): Promise<readonly ConfigTableData[]> {
-        const sources = await this.discovery.discover(this.getTablesRoot());
+    private async loadTables(): Promise<{
+        readonly tables: readonly ConfigTableData[];
+        readonly bundleByTableKey: ReadonlyMap<string, string>;
+    }> {
+        const bundleMap = await this.loadBundleMap();
+        const sources = await new ConfigDiscovery(bundleMap).discover(this.getTablesRoot());
         const tables: ConfigTableData[] = [];
+        const bundleByTableKey = new Map<string, string>();
 
         for (const source of sources) {
             let sheets;
@@ -134,10 +142,20 @@ export class ConfigPipeline {
                     rows,
                     schema,
                 });
+                bundleByTableKey.set(tableKey, source.source.bundle);
             }
         }
 
-        return tables;
+        return {
+            tables,
+            bundleByTableKey,
+        };
+    }
+
+    private async loadBundleMap(): Promise<BundleMap> {
+        const path = join(this.options.projectRoot, 'configs', 'bundle-map.json');
+        const content = await readFile(path, 'utf8');
+        return new BundleMap(parseBundleMapConfig(JSON.parse(content) as unknown));
     }
 
     private getTablesRoot(): string {

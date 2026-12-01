@@ -5,6 +5,7 @@ import { InstructionGenerator } from '../ai/InstructionGenerator';
 import { AssetCodePipeline } from '../asset/AssetCodePipeline';
 import { ConfigPipeline } from '../config/ConfigPipeline';
 import { CommitMessageVerifier } from '../git/CommitMessageVerifier';
+import { ProjectManifestGenerator } from '../project/ProjectManifestGenerator';
 
 import { CommandDispatcher } from './CommandDispatcher';
 
@@ -95,6 +96,15 @@ async function main(): Promise<void> {
         process.stdout.write(`AI instructions: ${files.length} files synchronized\n`);
         return 0;
     });
+    dispatcher.register('project:generate', async (commandArgs) => {
+        const options = parseArgs(commandArgs);
+        const root = resolve(options.root ?? process.cwd());
+        const files = await new ProjectManifestGenerator({
+            projectRoot: root,
+        }).write();
+        process.stdout.write(`Project manifest: ${files.length} files generated\n`);
+        return 0;
+    });
 
     process.exitCode = await dispatcher.dispatch(command, args);
 }
@@ -130,6 +140,7 @@ function usage(): string {
         '  verify:commit-message    Validate a Conventional Commit message',
         '  verify:all               Validate configuration and asset codes',
         '  ai:sync                  Generate Codex, Claude Code and Cursor instructions',
+        '  project:generate        Generate project bundle and module manifests',
     ].join('\n');
 }
 

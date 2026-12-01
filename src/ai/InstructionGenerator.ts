@@ -16,7 +16,7 @@ const CORE_RULES = `## 强制规则
 - Excel 是唯一玩法数据源，业务数值不得写入运行时逻辑。
 - 功能模块只依赖公开端口，禁止跨功能深导入和循环依赖。
 - Cocos 高频节点必须从对象池获取，战斗中禁止反复实例化。
-- 微信小游戏代码只能通过 assets/scripts/platform 访问 wx API。
+- 微信小游戏代码只能通过 @framework/wechat 或 assets/scripts/framework/adapters/wechat 访问 wx API。
 - 修改后至少执行 npm run verify；涉及配置、Bundle 或 Creator 时执行 npm run verify:all 和 Creator 构建。
 - 提交标题使用 Conventional Commits，正文使用中文。`;
 

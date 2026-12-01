@@ -13,6 +13,33 @@ export interface BundleResolution {
     readonly phase: string;
 }
 
+export function parseBundleMapConfig(value: unknown): BundleMapConfig {
+    if (!isRecord(value)) {
+        throw new Error('Bundle map must be an object');
+    }
+
+    const rulesValue = value.rules;
+    if (!Array.isArray(rulesValue) || rulesValue.length === 0) {
+        throw new Error('Bundle map must contain at least one rule');
+    }
+
+    const rules = rulesValue.map((rule, index) => {
+        if (!isRecord(rule)) {
+            throw new Error(`Bundle rule ${index} must be an object`);
+        }
+
+        return {
+            match: readString(rule, 'match', index),
+            bundle: readString(rule, 'bundle', index),
+            phase: readString(rule, 'phase', index),
+        };
+    });
+
+    return {
+        rules,
+    };
+}
+
 export class BundleMap {
     public constructor(private readonly config: BundleMapConfig) {}
 
@@ -40,6 +67,23 @@ export class BundleMap {
             phase: match.phase,
         };
     }
+}
+
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function readString(
+    record: Readonly<Record<string, unknown>>,
+    field: string,
+    ruleIndex: number,
+): string {
+    const value = record[field];
+    if (typeof value !== 'string' || value.length === 0) {
+        throw new Error(`Bundle rule ${ruleIndex} field ${field} must be a non-empty string`);
+    }
+
+    return value;
 }
 
 function specificity(pattern: string): number {

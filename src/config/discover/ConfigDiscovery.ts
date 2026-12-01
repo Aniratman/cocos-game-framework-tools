@@ -18,21 +18,6 @@ export interface ConfigDiscoveryResult {
     readonly sheets: readonly TableNamespace[];
 }
 
-const DEFAULT_BUNDLE_MAP = new BundleMap({
-    rules: [
-        {
-            match: 'shared/**',
-            bundle: 'config-common',
-            phase: 'boot',
-        },
-        {
-            match: 'arpg/**',
-            bundle: 'config-arpg',
-            phase: 'run',
-        },
-    ],
-});
-
 /**
  * 按目录和 Sheet 发现 Excel 配置。
  *
@@ -40,7 +25,7 @@ const DEFAULT_BUNDLE_MAP = new BundleMap({
  * 注意事项：目录、文件与 Sheet 均按 ordinal 顺序稳定输出，保证导出可复现。
  */
 export class ConfigDiscovery {
-    public constructor(private readonly bundles: BundleMap = DEFAULT_BUNDLE_MAP) {}
+    public constructor(private readonly bundles: BundleMap) {}
 
     public async discover(root: string): Promise<readonly ConfigDiscoveryResult[]> {
         const files = await this.findWorkbooks(root);
