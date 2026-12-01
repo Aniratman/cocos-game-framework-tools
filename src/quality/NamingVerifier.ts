@@ -23,7 +23,8 @@ export class NamingVerifier {
             }
 
             const baseName = file.path.split(/[\\/]/).at(-1)?.replace(/\.ts$/, '') ?? '';
-            if (!/^[A-Z][A-Za-z0-9]*$/.test(baseName)) {
+            const allowedEntryFile = baseName === 'index' || baseName === 'version';
+            if (!allowedEntryFile && !/^[A-Z][A-Za-z0-9]*$/.test(baseName)) {
                 issues.push({
                     code: 'file-name',
                     path: file.path,

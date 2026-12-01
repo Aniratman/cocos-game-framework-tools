@@ -1,0 +1,66 @@
+import type { SourceFileInput } from './NamingVerifier';
+
+export interface ArchitectureIssue {
+    readonly code: string;
+    readonly path: string;
+    readonly message: string;
+}
+
+export interface ArchitectureReport {
+    readonly ok: boolean;
+    readonly issues: readonly ArchitectureIssue[];
+}
+
+const DEEP_MODULE_IMPORT =
+    /(?:from\s+|import\s*\()(['"])@framework\/modules\/|^\s*import\s+(['"])@framework\/modules\//mu;
+const DB_IMPORT = /(?:from\s+|import\s*\()(['"])db:\/\/|^\s*import\s+(['"])db:\/\//mu;
+const DOMAIN_COCOS_IMPORT = /(?:from\s+|import\s*\()(['"])cc(?:\/[^'"]*)?\1/;
+const DIRECT_WECHAT_ACCESS = /\bwx\s*\./;
+
+export class ArchitectureVerifier {
+    public verify(files: readonly SourceFileInput[]): ArchitectureReport {
+        const issues: ArchitectureIssue[] = [];
+        for (const file of files) {
+            const normalized = file.path.replaceAll('\\', '/');
+            if (DEEP_MODULE_IMPORT.test(file.content)) {
+                issues.push({
+                    code: 'deep-module-import',
+                    path: normalized,
+                    message: 'Framework modules must be imported through public aliases',
+                });
+            }
+            if (DB_IMPORT.test(file.content)) {
+                issues.push({
+                    code: 'db-import',
+                    path: normalized,
+                    message: 'Static db:// imports are forbidden',
+                });
+            }
+            if (
+                normalized.includes('/features/arpg/domain/') &&
+                DOMAIN_COCOS_IMPORT.test(file.content)
+            ) {
+                issues.push({
+                    code: 'domain-cocos-import',
+                    path: normalized,
+                    message: 'ARPG domain code must not import cc',
+                });
+            }
+            if (
+                !normalized.includes('/framework/adapters/wechat/') &&
+                DIRECT_WECHAT_ACCESS.test(file.content)
+            ) {
+                issues.push({
+                    code: 'direct-wechat-access',
+                    path: normalized,
+                    message: 'wx API access is only allowed in the WeChat adapter',
+                });
+            }
+        }
+
+        return {
+            ok: issues.length === 0,
+            issues,
+        };
+    }
+}

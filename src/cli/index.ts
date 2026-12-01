@@ -1,11 +1,15 @@
 #!/usr/bin/env node
-import { resolve } from 'node:path';
+import { watch } from 'node:fs';
+import { join, resolve } from 'node:path';
 
 import { InstructionGenerator } from '../ai/InstructionGenerator';
 import { AssetCodePipeline } from '../asset/AssetCodePipeline';
 import { ConfigPipeline } from '../config/ConfigPipeline';
 import { CommitMessageVerifier } from '../git/CommitMessageVerifier';
 import { ProjectManifestGenerator } from '../project/ProjectManifestGenerator';
+import { ArchitectureVerifier } from '../quality/ArchitectureVerifier';
+import { NamingVerifier } from '../quality/NamingVerifier';
+import { loadSourceFiles } from '../quality/SourceFileLoader';
 
 import { CommandDispatcher } from './CommandDispatcher';
 
@@ -26,6 +30,8 @@ const COMMIT_SCOPES = [
     'docs',
 ] as const;
 
+// Keep command registration at the process boundary so handlers stay easy to inspect.
+// eslint-disable-next-line max-lines-per-function
 async function main(): Promise<void> {
     const [command, ...args] = process.argv.slice(2);
     if (command === undefined) {
@@ -55,6 +61,47 @@ async function main(): Promise<void> {
         );
         return 0;
     });
+    dispatcher.register('config:watch', async (commandArgs) => {
+        const options = parseArgs(commandArgs);
+        const root = resolve(options.root ?? process.cwd());
+        const tables = join(root, 'configs', 'tables');
+        let timer: NodeJS.Timeout | null = null;
+
+        const exportConfig = async (): Promise<void> => {
+            try {
+                const report = await new ConfigPipeline({
+                    projectRoot: root,
+                }).export();
+                process.stdout.write(
+                    `Config export: ${report.tableCount} tables, ${report.rowCount} rows\n`,
+                );
+            } catch (error: unknown) {
+                process.stderr.write(`${formatError(error)}\n`);
+            }
+        };
+
+        await exportConfig();
+        const watcher = watch(tables, { recursive: true }, () => {
+            if (timer !== null) {
+                clearTimeout(timer);
+            }
+            timer = setTimeout(() => {
+                void exportConfig();
+            }, 200);
+        });
+
+        return new Promise<number>((resolveExit) => {
+            const stop = (): void => {
+                if (timer !== null) {
+                    clearTimeout(timer);
+                }
+                watcher.close();
+                resolveExit(0);
+            };
+            process.once('SIGINT', stop);
+            process.once('SIGTERM', stop);
+        });
+    });
     dispatcher.register('asset:allocate', async (commandArgs) => {
         const options = parseArgs(commandArgs);
         const codes = await new AssetCodePipeline({
@@ -75,6 +122,42 @@ async function main(): Promise<void> {
         process.stdout.write('Commit message valid\n');
         return 0;
     });
+    dispatcher.register('verify:naming', async (commandArgs) => {
+        const options = parseArgs(commandArgs);
+        const root = resolve(options.root ?? process.cwd());
+        const files = await loadSourceFiles(root, ['assets/scripts', 'tools/framework/src']);
+        const report = new NamingVerifier().verify(files);
+        if (!report.ok) {
+            for (const issue of report.issues) {
+                process.stderr.write(`${issue.code}: ${issue.path}; ${issue.message}\n`);
+            }
+            return 1;
+        }
+        process.stdout.write(`Naming check: ${files.length} files\n`);
+        return 0;
+    });
+    dispatcher.register('verify:architecture', async (commandArgs) => {
+        const options = parseArgs(commandArgs);
+        const root = resolve(options.root ?? process.cwd());
+        const files = await loadSourceFiles(root, ['assets/scripts', 'tools/framework/src']);
+        const report = new ArchitectureVerifier().verify(files);
+        if (!report.ok) {
+            for (const issue of report.issues) {
+                process.stderr.write(`${issue.code}: ${issue.path}; ${issue.message}\n`);
+            }
+            return 1;
+        }
+        process.stdout.write(`Architecture check: ${files.length} files\n`);
+        return 0;
+    });
+    dispatcher.register('verify:asset-codes', async (commandArgs) => {
+        const options = parseArgs(commandArgs);
+        const codes = await new AssetCodePipeline({
+            projectRoot: resolve(options.root ?? process.cwd()),
+        }).allocate();
+        process.stdout.write(`Asset code verification passed: ${codes.size} active assets\n`);
+        return 0;
+    });
     dispatcher.register('verify:all', async (commandArgs) => {
         const options = parseArgs(commandArgs);
         const root = resolve(options.root ?? process.cwd());
@@ -84,8 +167,17 @@ async function main(): Promise<void> {
         const codes = await new AssetCodePipeline({
             projectRoot: root,
         }).allocate();
+        const files = await loadSourceFiles(root, ['assets/scripts', 'tools/framework/src']);
+        const naming = new NamingVerifier().verify(files);
+        const architecture = new ArchitectureVerifier().verify(files);
+        if (!naming.ok || !architecture.ok) {
+            for (const issue of [...naming.issues, ...architecture.issues]) {
+                process.stderr.write(`${issue.code}: ${issue.path}; ${issue.message}\n`);
+            }
+            return 1;
+        }
         process.stdout.write(
-            `Verification passed: ${config.tableCount} tables, ${config.rowCount} rows, ${codes.size} assets\n`,
+            `Verification passed: ${config.tableCount} tables, ${config.rowCount} rows, ${codes.size} assets, ${files.length} source files\n`,
         );
         return 0;
     });
@@ -136,17 +228,23 @@ function usage(): string {
         'Commands:',
         '  config:check             Validate Excel configuration',
         '  config:export            Generate JSON, types and manifest',
+        '  config:watch             Re-export configuration when Excel files change',
         '  asset:allocate           Generate AssetCodeRegistry.json',
         '  verify:commit-message    Validate a Conventional Commit message',
-        '  verify:all               Validate configuration and asset codes',
+        '  verify:naming            Validate TypeScript file and type naming',
+        '  verify:architecture      Validate module and platform boundaries',
+        '  verify:asset-codes       Validate and refresh asset codes',
+        '  verify:all               Validate configuration, naming, architecture and asset codes',
         '  ai:sync                  Generate Codex, Claude Code and Cursor instructions',
         '  project:generate        Generate project bundle and module manifests',
     ].join('\n');
 }
 
 void main().catch((error: unknown) => {
-    process.stderr.write(
-        `${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`,
-    );
+    process.stderr.write(`${formatError(error)}\n`);
     process.exitCode = 1;
 });
+
+function formatError(error: unknown): string {
+    return error instanceof Error ? (error.stack ?? error.message) : String(error);
+}
