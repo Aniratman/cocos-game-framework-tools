@@ -51,4 +51,18 @@ describe('Type-only import verifier', () => {
 
         expect(report.ok).toBe(true);
     });
+
+    it('rejects value re-exports of type-only class imports', () => {
+        const report = new TypeOnlyImportVerifier().verify([
+            {
+                path: 'assets/scripts/index.ts',
+                content: ["import type { Service } from './Service';", 'export { Service };'].join(
+                    '\n',
+                ),
+            },
+        ]);
+
+        expect(report.ok).toBe(false);
+        expect(report.issues[0]?.code).toBe('type-only-runtime-use');
+    });
 });
