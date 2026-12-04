@@ -16,6 +16,7 @@ const DEEP_MODULE_IMPORT =
 const DB_IMPORT = /(?:from\s+|import\s*\()(['"])db:\/\/|^\s*import\s+(['"])db:\/\//mu;
 const DOMAIN_COCOS_IMPORT = /(?:from\s+|import\s*\()(['"])cc(?:\/[^'"]*)?\1/;
 const DIRECT_WECHAT_ACCESS = /\bwx\s*\./;
+const DIRECT_BYTEDANCE_ACCESS = /\btt\s*\./;
 
 export class ArchitectureVerifier {
     public verify(files: readonly SourceFileInput[]): ArchitectureReport {
@@ -54,6 +55,16 @@ export class ArchitectureVerifier {
                     code: 'direct-wechat-access',
                     path: normalized,
                     message: 'wx API access is only allowed in the WeChat adapter',
+                });
+            }
+            if (
+                !normalized.includes('/framework/adapters/bytedance/') &&
+                DIRECT_BYTEDANCE_ACCESS.test(file.content)
+            ) {
+                issues.push({
+                    code: 'direct-bytedance-access',
+                    path: normalized,
+                    message: 'tt API access is only allowed in the ByteDance adapter',
                 });
             }
         }

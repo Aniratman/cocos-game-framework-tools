@@ -37,4 +37,19 @@ describe('architecture verifier', () => {
 
         expect(report.issues.map((issue) => issue.code)).toEqual(['direct-wechat-access']);
     });
+
+    it('allows tt access only in the ByteDance adapter boundary', () => {
+        const report = new ArchitectureVerifier().verify([
+            {
+                path: 'assets/scripts/framework/adapters/bytedance/ByteDancePlatformService.ts',
+                content: 'scope.tt.onShow();',
+            },
+            {
+                path: 'assets/scripts/project/Bad.ts',
+                content: 'tt.onShow();',
+            },
+        ]);
+
+        expect(report.issues.map((issue) => issue.code)).toEqual(['direct-bytedance-access']);
+    });
 });

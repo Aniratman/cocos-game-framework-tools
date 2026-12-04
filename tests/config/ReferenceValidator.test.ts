@@ -20,4 +20,21 @@ describe('引用校验', () => {
         expect(report.ok).toBe(false);
         expect(report.issues[0]?.code).toBe('missing-reference');
     });
+
+    it('validates array references against the target table', () => {
+        const report = new ReferenceValidator().validate([
+            {
+                tableKey: 'arpg.dungeon.Floor',
+                rows: [{ id: 'floor.1', enemyPool: ['enemy.slime'] }],
+                schema: { enemyPool: 'ref:arpg.dungeon.Enemy[]' },
+            },
+            {
+                tableKey: 'arpg.dungeon.Enemy',
+                rows: [{ id: 'enemy.slime' }],
+                schema: {},
+            },
+        ]);
+
+        expect(report.ok).toBe(true);
+    });
 });

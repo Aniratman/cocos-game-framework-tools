@@ -18,7 +18,7 @@ describe('配置 Schema 校验器', () => {
                         id: 'string',
                         shape: 'string',
                         weaponId: 'string',
-                        width: 'int',
+                        width: 'number',
                     },
                 },
             ],
@@ -66,7 +66,7 @@ describe('配置 Schema 校验器', () => {
                         id: 'string',
                         shape: 'string',
                         weaponId: 'string',
-                        width: 'int',
+                        width: 'number',
                     },
                 },
             ],
@@ -100,7 +100,7 @@ describe('配置 Schema 校验器', () => {
         );
     });
 
-    it('要求每张表都有 Schema，并校验唯一键字段存在', () => {
+    it('校验已声明 Schema 的唯一键字段存在', () => {
         const report = new ConfigSchemaValidator().validate(
             [
                 {
@@ -121,9 +121,8 @@ describe('配置 Schema 校验器', () => {
             },
         );
 
-        expect(report.issues.map((issue) => issue.code)).toEqual(
-            expect.arrayContaining(['missing-config-schema', 'missing-schema-field']),
-        );
+        expect(report.issues.map((issue) => issue.code)).toContain('missing-schema-field');
+        expect(report.issues.map((issue) => issue.code)).not.toContain('missing-config-schema');
     });
 
     it('按同一行的范围字段和选项字段校验值', () => {
@@ -163,5 +162,201 @@ describe('配置 Schema 校验器', () => {
         );
 
         expect(report.issues.map((issue) => issue.code)).toContain('above-maximum');
+    });
+
+    it('校验集中枚举引用和嵌套对象字段', () => {
+        const report = new ConfigSchemaValidator().validate(
+            [
+                {
+                    tableKey: 'arpg.example.Config',
+                    rows: [
+                        {
+                            id: 'config.a',
+                            payload: {
+                                quality: 'invalid',
+                                stats: {
+                                    attack: -1,
+                                },
+                            },
+                        },
+                    ],
+                    schema: {
+                        id: 'string',
+                        payload: 'object',
+                    },
+                },
+            ],
+            {
+                'arpg.example.Config': {
+                    fields: {
+                        payload: {
+                            required: ['quality', 'enabled'],
+                            properties: {
+                                quality: {
+                                    type: 'enum:Quality',
+                                },
+                                enabled: {
+                                    enum: ['true', 'false'],
+                                },
+                                stats: {
+                                    required: ['attack'],
+                                    properties: {
+                                        attack: {
+                                            min: 0,
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+            {
+                Quality: {
+                    name: 'Quality',
+                    comment: '',
+                    members: [
+                        { key: 'Common', value: 'common', comment: '' },
+                        { key: 'Rare', value: 'rare', comment: '' },
+                    ],
+                },
+            },
+        );
+
+        expect(report.issues.map((issue) => issue.code)).toEqual(
+            expect.arrayContaining(['invalid-enum-value', 'missing-object-field', 'below-minimum']),
+        );
+    });
+
+    it('validates every object in an object array against nested properties', () => {
+        const report = new ConfigSchemaValidator().validate(
+            [
+                {
+                    tableKey: 'arpg.example.Config',
+                    rows: [
+                        {
+                            id: 'config.a',
+                            payloads: [
+                                { mode: 'self', count: 1 },
+                                { mode: 'invalid', count: -1 },
+                            ],
+                        },
+                    ],
+                    schema: {
+                        id: 'string',
+                        payloads: 'object[]',
+                    },
+                },
+            ],
+            {
+                'arpg.example.Config': {
+                    fields: {
+                        payloads: {
+                            type: 'object[]',
+                            required: ['mode', 'count'],
+                            properties: {
+                                mode: {
+                                    type: 'enum:SkillShape',
+                                },
+                                count: {
+                                    type: 'number',
+                                    min: 0,
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+            {
+                SkillShape: {
+                    name: 'SkillShape',
+                    comment: '',
+                    members: [
+                        { key: 'Self', value: 'self', comment: '' },
+                        { key: 'Arc', value: 'arc', comment: '' },
+                    ],
+                },
+            },
+        );
+
+        expect(report.issues.map((issue) => issue.code)).toEqual(
+            expect.arrayContaining(['invalid-enum-value', 'below-minimum']),
+        );
+    });
+
+    it('rejects nested values that do not match their declared type', () => {
+        const report = new ConfigSchemaValidator().validate(
+            [
+                {
+                    tableKey: 'arpg.example.Config',
+                    rows: [
+                        {
+                            id: 'config.a',
+                            payload: {
+                                enabled: 'true',
+                                count: '1.5',
+                                tags: 'fire',
+                            },
+                        },
+                    ],
+                    schema: {
+                        id: 'string',
+                        payload: 'object',
+                    },
+                },
+            ],
+            {
+                'arpg.example.Config': {
+                    fields: {
+                        payload: {
+                            type: 'object',
+                            required: ['enabled', 'count', 'tags'],
+                            properties: {
+                                enabled: {
+                                    type: 'bool',
+                                },
+                                count: {
+                                    type: 'number',
+                                },
+                                tags: {
+                                    type: 'string[]',
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        );
+
+        expect(report.issues.map((issue) => issue.code)).toEqual(
+            expect.arrayContaining(['invalid-nested-type']),
+        );
+    });
+
+    it('reports enum references missing from the central registry without data rows', () => {
+        const report = new ConfigSchemaValidator().validate(
+            [
+                {
+                    tableKey: 'arpg.example.Config',
+                    rows: [{ id: 'config.a', shape: '' }],
+                    schema: {
+                        id: 'string',
+                        shape: 'enum:MissingEnum',
+                    },
+                },
+            ],
+            {
+                'arpg.example.Config': {
+                    fields: {
+                        shape: {
+                            type: 'string',
+                        },
+                    },
+                },
+            },
+            {},
+        );
+
+        expect(report.issues.map((issue) => issue.code)).toContain('missing-enum');
     });
 });

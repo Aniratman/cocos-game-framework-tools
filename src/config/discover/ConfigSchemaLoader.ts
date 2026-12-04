@@ -2,27 +2,47 @@ import { readdir, readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
 import type {
+    ConfigEnumDefinition,
+    ConfigEnumMember,
+    ConfigEnums,
+    ConfigEnumValue,
+} from '../enums/ConfigEnum';
+import type {
     ConfigFieldSchema,
     ConfigSchemas,
     ConfigTableSchema,
 } from '../validate/ConfigSchemaValidator';
 
+const ENUM_NAME = /^[A-Z][A-Za-z0-9]*$/;
+
+export interface ConfigSchemaBundle {
+    readonly tables: ConfigSchemas;
+    readonly enums: ConfigEnums;
+}
+
 export class ConfigSchemaLoader {
-    public async load(root: string): Promise<ConfigSchemas> {
+    public async load(root: string): Promise<ConfigSchemaBundle> {
         const files = await findSchemaFiles(root);
-        const schemas: Record<string, ConfigTableSchema> = {};
+        const tables: Record<string, ConfigTableSchema> = {};
+        const enums: Record<string, ConfigEnumDefinition> = {};
 
         for (const path of files) {
             const document = parseDocument(await readFile(path, 'utf8'), path);
-            for (const [tableKey, schema] of Object.entries(document)) {
-                if (schemas[tableKey] !== undefined) {
+            for (const [tableKey, schema] of Object.entries(document.tables)) {
+                if (tables[tableKey] !== undefined) {
                     throw new Error(`Duplicate config schema table: ${tableKey}`);
                 }
-                schemas[tableKey] = schema;
+                tables[tableKey] = schema;
+            }
+            for (const [enumName, definition] of Object.entries(document.enums)) {
+                if (enums[enumName] !== undefined) {
+                    throw new Error(`Duplicate config enum: ${enumName}`);
+                }
+                enums[enumName] = definition;
             }
         }
 
-        return schemas;
+        return { tables, enums };
     }
 }
 
@@ -50,7 +70,7 @@ async function findSchemaFiles(root: string): Promise<string[]> {
     return results;
 }
 
-function parseDocument(content: string, path: string): Readonly<Record<string, ConfigTableSchema>> {
+function parseDocument(content: string, path: string): ConfigSchemaBundle {
     let parsed: unknown;
     try {
         parsed = JSON.parse(content);
@@ -61,7 +81,69 @@ function parseDocument(content: string, path: string): Readonly<Record<string, C
     }
 
     const document = requireRecord(parsed, `Config schema root must be an object: ${path}`);
-    return parseTables(document.tables, path);
+    return {
+        tables: parseTables(document.tables, path),
+        enums: parseEnums(document.enums, path),
+    };
+}
+
+function parseEnums(value: unknown, path: string): Readonly<Record<string, ConfigEnumDefinition>> {
+    if (value === undefined) {
+        return {};
+    }
+
+    const definitions = requireRecord(value, `Config schema enums must be an object: ${path}`);
+    const parsed: Record<string, ConfigEnumDefinition> = {};
+    for (const [name, definition] of Object.entries(definitions)) {
+        if (!ENUM_NAME.test(name)) {
+            throw new Error(`Invalid config enum name: ${name}`);
+        }
+        const fields = requireRecord(
+            definition,
+            `Config enum definition must be an object: ${name}`,
+        );
+        const members = parseEnumMembers(fields.members, name);
+        parsed[name] = {
+            name,
+            comment: optionalString(fields.comment, `${name}.comment`),
+            members,
+        };
+    }
+    return parsed;
+}
+
+function parseEnumMembers(value: unknown, enumName: string): readonly ConfigEnumMember[] {
+    if (!Array.isArray(value)) {
+        throw new Error(`Config enum members must be an array: ${enumName}`);
+    }
+
+    const keys = new Set<string>();
+    const values = new Set<string>();
+    return value.map((rawMember, index) => {
+        const member = requireRecord(
+            rawMember,
+            `Config enum member must be an object: ${enumName}[${index}]`,
+        );
+        const key = requireString(member.key, `${enumName}[${index}].key`);
+        if (!ENUM_NAME.test(key)) {
+            throw new Error(`Invalid config enum member key: ${enumName}.${key}`);
+        }
+        const memberValue = enumValue(member.value, `${enumName}.${key}.value`);
+        const valueKey = `${typeof memberValue}:${String(memberValue)}`;
+        if (keys.has(key)) {
+            throw new Error(`Duplicate config enum member key: ${enumName}.${key}`);
+        }
+        if (values.has(valueKey)) {
+            throw new Error(`Duplicate config enum value: ${enumName}=${String(memberValue)}`);
+        }
+        keys.add(key);
+        values.add(valueKey);
+        return {
+            key,
+            value: memberValue,
+            comment: optionalString(member.comment, `${enumName}.${key}.comment`),
+        };
+    });
 }
 
 function parseTables(value: unknown, path: string): Readonly<Record<string, ConfigTableSchema>> {
@@ -90,37 +172,72 @@ function parseFields(value: unknown, tableKey: string): Pick<ConfigTableSchema, 
             value,
             `Config schema field must be an object: ${tableKey}.${field}`,
         );
-        parsed[field] = {
-            ...(definition.enum === undefined
-                ? {}
-                : { enum: requireStringArray(definition.enum, `${tableKey}.${field}.enum`) }),
-            ...(definition.ref === undefined
-                ? {}
-                : { ref: requireString(definition.ref, `${tableKey}.${field}.ref`) }),
-            ...(definition.min === undefined
-                ? {}
-                : { min: requireNumber(definition.min, `${tableKey}.${field}.min`) }),
-            ...(definition.max === undefined
-                ? {}
-                : { max: requireNumber(definition.max, `${tableKey}.${field}.max`) }),
-            ...(definition.minField === undefined
-                ? {}
-                : {
-                      minField: requireString(definition.minField, `${tableKey}.${field}.minField`),
-                  }),
-            ...(definition.maxField === undefined
-                ? {}
-                : {
-                      maxField: requireString(definition.maxField, `${tableKey}.${field}.maxField`),
-                  }),
-            ...(definition.inField === undefined
-                ? {}
-                : {
-                      inField: requireString(definition.inField, `${tableKey}.${field}.inField`),
-                  }),
-        };
+        parsed[field] = parseFieldDefinition(definition, `${tableKey}.${field}`);
     }
     return { fields: parsed };
+}
+
+function parseFieldDefinition(
+    definition: Readonly<Record<string, unknown>>,
+    fieldPath: string,
+): ConfigFieldSchema {
+    return {
+        ...(definition.type === undefined
+            ? {}
+            : { type: requireString(definition.type, `${fieldPath}.type`) }),
+        ...(definition.enum === undefined
+            ? {}
+            : { enum: requireStringArray(definition.enum, `${fieldPath}.enum`) }),
+        ...(definition.ref === undefined
+            ? {}
+            : { ref: requireString(definition.ref, `${fieldPath}.ref`) }),
+        ...(definition.min === undefined
+            ? {}
+            : { min: requireNumber(definition.min, `${fieldPath}.min`) }),
+        ...(definition.max === undefined
+            ? {}
+            : { max: requireNumber(definition.max, `${fieldPath}.max`) }),
+        ...(definition.minField === undefined
+            ? {}
+            : { minField: requireString(definition.minField, `${fieldPath}.minField`) }),
+        ...(definition.maxField === undefined
+            ? {}
+            : { maxField: requireString(definition.maxField, `${fieldPath}.maxField`) }),
+        ...(definition.inField === undefined
+            ? {}
+            : { inField: requireString(definition.inField, `${fieldPath}.inField`) }),
+        ...(definition.required === undefined
+            ? {}
+            : {
+                  required: requireStringArray(definition.required, `${fieldPath}.required`),
+              }),
+        ...(definition.properties === undefined
+            ? {}
+            : {
+                  properties: parseProperties(definition.properties, `${fieldPath}.properties`),
+              }),
+    };
+}
+
+function parseProperties(
+    value: unknown,
+    fieldPath: string,
+): Readonly<Record<string, ConfigFieldSchema>> {
+    const properties = requireRecord(
+        value,
+        `Config schema properties must be an object: ${fieldPath}`,
+    );
+    const parsed: Record<string, ConfigFieldSchema> = {};
+    for (const [property, definition] of Object.entries(properties)) {
+        parsed[property] = parseFieldDefinition(
+            requireRecord(
+                definition,
+                `Config schema property must be an object: ${fieldPath}.${property}`,
+            ),
+            `${fieldPath}.${property}`,
+        );
+    }
+    return parsed;
 }
 
 function parseUnique(value: unknown, tableKey: string): Pick<ConfigTableSchema, 'unique'> {
@@ -150,6 +267,26 @@ function requireString(value: unknown, field: string): string {
         throw new Error(`Config schema ${field} must be a non-empty string`);
     }
     return value;
+}
+
+function optionalString(value: unknown, field: string): string {
+    if (value === undefined) {
+        return '';
+    }
+    if (typeof value !== 'string') {
+        throw new Error(`Config schema ${field} must be a string`);
+    }
+    return value;
+}
+
+function enumValue(value: unknown, field: string): ConfigEnumValue {
+    if (typeof value === 'string') {
+        return value;
+    }
+    if (typeof value === 'number' && Number.isInteger(value)) {
+        return value;
+    }
+    throw new Error(`Config schema ${field} must be a string or integer`);
 }
 
 function requireStringArray(value: unknown, field: string): readonly string[] {

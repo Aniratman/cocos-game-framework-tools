@@ -38,7 +38,8 @@ export class ReferenceValidator {
                     continue;
                 }
 
-                const targetTable = type.slice(4);
+                const rawTarget = type.slice(4);
+                const targetTable = rawTarget.endsWith('[]') ? rawTarget.slice(0, -2) : rawTarget;
                 const targetIds = ids.get(targetTable);
                 for (let index = 0; index < table.rows.length; index += 1) {
                     const row = table.rows[index];

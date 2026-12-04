@@ -60,13 +60,18 @@ configs/
 支持的基础类型：
 
 - `string`
-- `int`
 - `number`
 - `bool`
+- `enum:<Name>`
 - `string[]`
-- `int[]`
+- `number[]`
+- `enum:<Name>[]`
+- `object`
+- `object[]`
 - `ref:<TableKey>`
+- `ref:<TableKey>[]`
 - `asset:<AssetType>`
+- `asset:<AssetType>[]`
 
 ## Schema
 
@@ -74,15 +79,18 @@ Schema 使用 JSON，按 TableKey 声明约束：
 
 ```json
 {
+    "enums": {
+        "SkillShape": {
+            "comment": "Skill hit shape",
+            "members": [
+                { "key": "Self", "value": "self", "comment": "Self" },
+                { "key": "Arc", "value": "arc", "comment": "Arc" }
+            ]
+        }
+    },
     "tables": {
         "arpg.combat.Skill": {
             "fields": {
-                "shape": {
-                    "enum": ["self", "arc", "line", "circle"]
-                },
-                "weaponId": {
-                    "ref": "arpg.combat.Weapon"
-                },
                 "cooldown": {
                     "min": 0
                 }
@@ -93,17 +101,22 @@ Schema 使用 JSON，按 TableKey 声明约束：
 }
 ```
 
+Schema 是可选的增强约束层。基础类型、数组、枚举和引用直接由 Excel 类型行驱动；只有没有 Schema 文件或没有字段条目时才表示没有额外约束。
+
 当前支持：
 
-- 全表 Schema 覆盖检查。
-- 字段是否存在。
-- 枚举。
-- 外键。
+- Schema 漂移检查。
+- Excel 类型列中的集中枚举 `enum:<Name>` 和内联枚举。
 - 固定数值范围。
 - 同行字段范围和选项，例如 `minField`、`maxField`、`inField`。
 - 复合唯一键。
+- 嵌套对象 `properties`、`required` 和递归字段校验。
 
-`config:check` 和 `config:export` 都会执行 Schema 校验。
+`npm run config:schema:init` 可以为缺失 Schema 的工作簿生成骨架，并从 Excel 的 `enum:<Name>` 列和实际取值补齐缺失枚举成员。已有枚举定义和约束不会被覆盖。`config:check` 和 `config:export` 都会执行 Schema 校验。
+
+集中枚举定义来自现有 `schema/*.schema.json` 的顶层 `enums`。Excel 类型列直接使用 `enum:<Name>`，导出器会校验取值、生成 `ConfigEnums.ts`，并把类型列映射到生成类型。新增枚举不需要修改工具源码。
+
+Excel 第三行的中文字段说明会作为 JSDoc 写入 `ConfigTypes.ts` 对应字段。
 
 ## 配置流水线
 
@@ -124,6 +137,7 @@ assets/bundles/<bundle>/
 └─ tables/<namespace>/<Sheet>.json
 
 assets/scripts/generated/
+├─ config/ConfigEnums.ts
 ├─ config/ConfigTypes.ts
 ├─ config/TableKeys.ts
 ├─ config/IdTypes.ts
@@ -163,7 +177,7 @@ assets/scripts/generated/
 
 - 禁止深层模块导入、通配别名和 `db://` 静态导入。
 - 禁止领域层导入 `cc`。
-- 禁止在微信适配器之外直接访问 `wx`。
+- 平台适配器必须按运行时平台选择；禁止在适配器之外直接访问 `wx` 或 `tt`。
 - 禁止 `import type` 绑定用于构造、调用、继承或普通值导出。
 
 ### Bundle

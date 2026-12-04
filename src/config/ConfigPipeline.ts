@@ -4,13 +4,17 @@ import { dirname, join } from 'node:path';
 import { BundleMap, parseBundleMapConfig } from './discover/BundleMap';
 import { ConfigDiscovery } from './discover/ConfigDiscovery';
 import { ConfigSchemaLoader } from './discover/ConfigSchemaLoader';
+import type { ConfigSchemaBundle } from './discover/ConfigSchemaLoader';
+import type { ConfigEnums } from './enums/ConfigEnum';
 import { WorkbookReader } from './excel/WorkbookReader';
+import { ConfigEnumGenerator } from './generate/ConfigEnumGenerator';
 import { ConfigManifestGenerator } from './generate/ConfigManifestGenerator';
 import { ConfigTypeGenerator } from './generate/ConfigTypeGenerator';
 import type { ConfigTableData } from './generate/ConfigTypeGenerator';
 import { TableJsonGenerator } from './generate/TableJsonGenerator';
 import { CellConverter } from './validate/CellConverter';
 import { ConfigSchemaValidator } from './validate/ConfigSchemaValidator';
+import type { ConfigSchemas } from './validate/ConfigSchemaValidator';
 import { ReferenceValidator } from './validate/ReferenceValidator';
 
 export interface ConfigPipelineOptions {
@@ -34,7 +38,7 @@ export interface ConfigPipelineReport {
  */
 export class ConfigPipeline {
     private readonly reader = new WorkbookReader();
-    private readonly converter = new CellConverter();
+    private readonly enumGenerator = new ConfigEnumGenerator();
     private readonly validator = new ReferenceValidator();
     private readonly schemaLoader = new ConfigSchemaLoader();
     private readonly schemaValidator = new ConfigSchemaValidator();
@@ -45,8 +49,9 @@ export class ConfigPipeline {
     public constructor(private readonly options: ConfigPipelineOptions) {}
 
     public async check(): Promise<ConfigPipelineReport> {
-        const loaded = await this.loadTables();
-        await this.validate(loaded.tables);
+        const schemas = await this.loadSchemas();
+        const loaded = await this.loadTables(schemas.enums);
+        this.validate(loaded.tables, schemas.tables, schemas.enums);
 
         return {
             tableCount: loaded.tables.length,
@@ -56,8 +61,9 @@ export class ConfigPipeline {
     }
 
     public async export(): Promise<ConfigPipelineReport> {
-        const { tables, bundleByTableKey } = await this.loadTables();
-        await this.validate(tables);
+        const schemas = await this.loadSchemas();
+        const { tables, bundleByTableKey } = await this.loadTables(schemas.enums);
+        this.validate(tables, schemas.tables, schemas.enums);
 
         const generatedFiles: string[] = [];
         const tablesByBundle = new Map<string, ConfigTableData[]>();
@@ -87,10 +93,17 @@ export class ConfigPipeline {
             generatedFiles.push(manifestPath);
         }
 
-        await this.write(this.getTypesPath(), this.types.generate(tables));
+        await this.write(
+            this.getTypesPath(),
+            this.types.generate(tables, schemas.tables, schemas.enums),
+        );
         generatedFiles.push(this.getTypesPath());
         const generatedConfigRoot = dirname(this.getTypesPath());
         const generatedArtifacts = [
+            {
+                path: join(generatedConfigRoot, 'ConfigEnums.ts'),
+                content: this.enumGenerator.generate(schemas.enums),
+            },
             {
                 path: join(generatedConfigRoot, 'TableKeys.ts'),
                 content: this.types.generateTableKeys(tables),
@@ -116,12 +129,13 @@ export class ConfigPipeline {
         };
     }
 
-    private async loadTables(): Promise<{
+    private async loadTables(enums: ConfigEnums): Promise<{
         readonly tables: readonly ConfigTableData[];
         readonly bundleByTableKey: ReadonlyMap<string, string>;
     }> {
         const bundleMap = await this.loadBundleMap();
         const sources = await new ConfigDiscovery(bundleMap).discover(this.getTablesRoot());
+        const converter = new CellConverter(enums);
         const tables: ConfigTableData[] = [];
         const bundleByTableKey = new Map<string, string>();
         const tableKeys = new Set<string>();
@@ -144,10 +158,13 @@ export class ConfigPipeline {
                 const schema = Object.fromEntries(
                     sheet.fields.map((field, index) => [field, sheet.types[index] ?? 'string']),
                 );
+                const descriptions = Object.fromEntries(
+                    sheet.fields.map((field, index) => [field, sheet.comments[index] ?? '']),
+                );
                 const rows = sheet.rows.map((row, rowIndex) => {
                     const converted: Record<string, unknown> = {};
                     for (const [field, type] of Object.entries(schema)) {
-                        const value = this.converter.convert(type, row[field]);
+                        const value = converter.convert(type, row[field]);
                         if (!value.ok) {
                             throw new Error(
                                 `${source.source.relativePath}/${sheet.name} row ${rowIndex + 4} field ${field}: ${value.message}`,
@@ -163,6 +180,7 @@ export class ConfigPipeline {
                     tableKey,
                     rows,
                     schema,
+                    descriptions,
                 });
                 bundleByTableKey.set(tableKey, source.source.bundle);
             }
@@ -180,10 +198,17 @@ export class ConfigPipeline {
         return new BundleMap(parseBundleMapConfig(JSON.parse(content) as unknown));
     }
 
-    private async validate(tables: readonly ConfigTableData[]): Promise<void> {
+    private async loadSchemas(): Promise<ConfigSchemaBundle> {
+        return this.schemaLoader.load(this.getTablesRoot());
+    }
+
+    private validate(
+        tables: readonly ConfigTableData[],
+        schemas: ConfigSchemas,
+        enums: ConfigEnums,
+    ): void {
         const references = this.validator.validate(tables);
-        const schemas = await this.schemaLoader.load(this.getTablesRoot());
-        const schemaValidation = this.schemaValidator.validate(tables, schemas);
+        const schemaValidation = this.schemaValidator.validate(tables, schemas, enums);
         const issues = [...references.issues, ...schemaValidation.issues];
         if (issues.length > 0) {
             throw new Error(issues.map((issue) => issue.message).join('\n'));

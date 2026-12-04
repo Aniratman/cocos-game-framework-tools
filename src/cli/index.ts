@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { InstructionGenerator } from '../ai/InstructionGenerator';
 import { AssetCodePipeline } from '../asset/AssetCodePipeline';
 import { ConfigPipeline } from '../config/ConfigPipeline';
+import { ConfigSchemaInitializer } from '../config/ConfigSchemaInitializer';
 import { CommitMessageVerifier } from '../git/CommitMessageVerifier';
 import { ProjectManifestGenerator } from '../project/ProjectManifestGenerator';
 import { ArchitectureVerifier } from '../quality/ArchitectureVerifier';
@@ -42,6 +43,14 @@ async function main(): Promise<void> {
     }
 
     const dispatcher = new CommandDispatcher();
+    dispatcher.register('config:schema:init', async (commandArgs) => {
+        const options = parseArgs(commandArgs);
+        const files = await new ConfigSchemaInitializer({
+            projectRoot: resolve(options.root ?? process.cwd()),
+        }).initialize();
+        process.stdout.write(`Config schema: ${files.length} files written\n`);
+        return 0;
+    });
     dispatcher.register('config:check', async (commandArgs) => {
         const options = parseArgs(commandArgs);
         const report = await new ConfigPipeline({
@@ -233,6 +242,7 @@ function usage(): string {
         'Usage: game-framework-tools <command> [options]',
         '',
         'Commands:',
+        '  config:schema:init       Create missing schema skeletons',
         '  config:check             Validate Excel configuration',
         '  config:export            Generate JSON, types and manifest',
         '  config:watch             Re-export configuration when Excel files change',

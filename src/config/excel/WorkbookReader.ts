@@ -32,7 +32,7 @@ export class WorkbookReader {
                 for (let index = 0; index < fields.length; index += 1) {
                     const field = fields[index];
                     if (field !== undefined) {
-                        row[field] = convertCell(values[index], types[index] ?? 'string');
+                        row[field] = values[index] ?? '';
                     }
                 }
                 rows.push(row);
@@ -74,22 +74,6 @@ function normalizeCell(value: ExcelJS.CellValue): unknown {
 
     if (value instanceof Date) {
         return value.toISOString();
-    }
-
-    return value;
-}
-
-function convertCell(value: unknown, type: string): unknown {
-    if (type === 'int' || type === 'number') {
-        const parsed = Number(value);
-        return Number.isFinite(parsed) ? parsed : value;
-    }
-
-    if (type === 'bool') {
-        if (typeof value === 'boolean') {
-            return value;
-        }
-        return String(value).toUpperCase() === 'TRUE';
     }
 
     return value;

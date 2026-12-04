@@ -32,10 +32,38 @@ describe('配置 Schema 加载器', () => {
             }),
         );
 
-        const schemas = await new ConfigSchemaLoader().load(root);
+        const loaded = await new ConfigSchemaLoader().load(root);
 
-        expect(Object.keys(schemas)).toEqual(['arpg.combat.Skill']);
-        expect(schemas['arpg.combat.Skill']?.fields?.shape?.enum).toEqual(['arc', 'line']);
+        expect(Object.keys(loaded.tables)).toEqual(['arpg.combat.Skill']);
+        expect(loaded.tables['arpg.combat.Skill']?.fields?.shape?.enum).toEqual(['arc', 'line']);
+    });
+
+    it('loads enum definitions from schema configuration', async () => {
+        const root = await createRoot();
+        const schemaRoot = join(root, 'arpg', 'schema');
+        await mkdir(schemaRoot, { recursive: true });
+        await writeFile(
+            join(schemaRoot, 'Combat.schema.json'),
+            JSON.stringify({
+                enums: {
+                    SkillShape: {
+                        comment: 'Skill hit shape',
+                        members: [
+                            { key: 'Self', value: 'self', comment: 'Self' },
+                            { key: 'Arc', value: 'arc', comment: 'Arc' },
+                        ],
+                    },
+                },
+                tables: {
+                    'arpg.combat.Skill': {},
+                },
+            }),
+        );
+
+        const loaded = await new ConfigSchemaLoader().load(root);
+
+        expect(loaded.enums.SkillShape?.members).toHaveLength(2);
+        expect(loaded.enums.SkillShape?.members[1]?.value).toBe('arc');
     });
 
     it('拒绝重复声明同一张表的 Schema', async () => {
