@@ -1,6 +1,6 @@
 import ts from 'typescript';
 
-import type { SourceFileInput } from './NamingVerifier';
+import type { SourceFileInput } from './NamingVerifier.js';
 
 export interface TypeOnlyImportIssue {
     readonly code: string;

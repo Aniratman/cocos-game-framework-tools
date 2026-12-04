@@ -1,6 +1,6 @@
-import { AssetCodeCodec } from './AssetCodeCodec';
-import { AssetCodeLayout } from './AssetCodeLayout';
-import { AssetCodeRegistry } from './AssetCodeRegistry';
+import { AssetCodeCodec } from './AssetCodeCodec.js';
+import { AssetCodeLayout } from './AssetCodeLayout.js';
+import { AssetCodeRegistry } from './AssetCodeRegistry.js';
 
 export interface AssetCodeDefinition {
     readonly key: string;

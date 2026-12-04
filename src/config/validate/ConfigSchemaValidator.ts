@@ -1,7 +1,11 @@
-import { parseConfigEnumType } from '../enums/ConfigEnum';
-import type { ConfigEnums, ConfigEnumType } from '../enums/ConfigEnum';
+import { parseConfigEnumType } from '../enums/ConfigEnum.js';
+import type { ConfigEnums, ConfigEnumType } from '../enums/ConfigEnum.js';
 
-import type { TableValidationInput, ValidationIssue, ValidationReport } from './ReferenceValidator';
+import type {
+    TableValidationInput,
+    ValidationIssue,
+    ValidationReport,
+} from './ReferenceValidator.js';
 
 export interface ConfigFieldSchema {
     readonly type?: string;

@@ -18,6 +18,8 @@ const TYPES = new Set([
 ]);
 
 const VAGUE_SUBJECTS = new Set(['update', 'changes', 'wip', 'fix bug', 'stuff', 'misc']);
+const GIT_TRAILER =
+    /^(?:(?:Signed-off|Co-authored|Reviewed|Acked|Tested|Reported|Suggested)-by|Refs|Fixes|Closes):\s/iu;
 
 export class CommitMessageVerifier {
     private readonly scopes: ReadonlySet<string>;
@@ -27,7 +29,7 @@ export class CommitMessageVerifier {
     }
 
     public validate(message: string): CommitMessageResult {
-        const subject = message.split(/\r?\n/, 1)[0] ?? '';
+        const [subject = '', ...bodyLines] = message.split(/\r?\n/);
         const match = /^([a-z]+)(?:\(([a-z0-9-]+)\))?(!)?: (.+)$/.exec(subject);
         if (match === null) {
             return { ok: false, code: 'invalid-format' };
@@ -42,8 +44,17 @@ export class CommitMessageVerifier {
             return { ok: false, code: 'invalid-scope' };
         }
 
-        if (summary === undefined || VAGUE_SUBJECTS.has(summary.trim().toLowerCase())) {
+        const normalizedSummary = summary?.trim().toLowerCase();
+        if (!normalizedSummary || VAGUE_SUBJECTS.has(normalizedSummary)) {
             return { ok: false, code: 'vague-subject' };
+        }
+
+        const body = bodyLines
+            .filter((line) => !GIT_TRAILER.test(line))
+            .join('\n')
+            .trim();
+        if (body !== '' && !/\p{Script=Han}/u.test(body)) {
+            return { ok: false, code: 'body-must-be-chinese' };
         }
 
         return { ok: true };

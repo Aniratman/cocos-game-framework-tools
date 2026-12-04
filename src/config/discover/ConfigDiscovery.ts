@@ -1,9 +1,9 @@
 import { readdir } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 
-import { BundleMap } from './BundleMap';
-import { parseTableNamespace } from './TableNamespace';
-import type { TableNamespace } from './TableNamespace';
+import { BundleMap } from './BundleMap.js';
+import { parseTableNamespace } from './TableNamespace.js';
+import type { TableNamespace } from './TableNamespace.js';
 
 export interface ConfigWorkbookSource {
     readonly workbookPath: string;

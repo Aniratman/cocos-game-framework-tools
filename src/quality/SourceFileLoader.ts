@@ -1,7 +1,7 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 
-import type { SourceFileInput } from './NamingVerifier';
+import type { SourceFileInput } from './NamingVerifier.js';
 
 const SKIPPED_DIRECTORIES = new Set(['node_modules', 'library', 'temp', 'build', 'dist']);
 

@@ -1,21 +1,24 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
-import { BundleMap, parseBundleMapConfig } from './discover/BundleMap';
-import { ConfigDiscovery } from './discover/ConfigDiscovery';
-import { ConfigSchemaLoader } from './discover/ConfigSchemaLoader';
-import type { ConfigSchemaBundle } from './discover/ConfigSchemaLoader';
-import type { ConfigEnums } from './enums/ConfigEnum';
-import { WorkbookReader } from './excel/WorkbookReader';
-import { ConfigEnumGenerator } from './generate/ConfigEnumGenerator';
-import { ConfigManifestGenerator } from './generate/ConfigManifestGenerator';
-import { ConfigTypeGenerator } from './generate/ConfigTypeGenerator';
-import type { ConfigTableData } from './generate/ConfigTypeGenerator';
-import { TableJsonGenerator } from './generate/TableJsonGenerator';
-import { CellConverter } from './validate/CellConverter';
-import { ConfigSchemaValidator } from './validate/ConfigSchemaValidator';
-import type { ConfigSchemas } from './validate/ConfigSchemaValidator';
-import { ReferenceValidator } from './validate/ReferenceValidator';
+import { verifyGeneratedFiles, writeGeneratedFiles } from '../generate/GeneratedFiles.js';
+import type { GeneratedFile } from '../generate/GeneratedFiles.js';
+
+import { BundleMap, parseBundleMapConfig } from './discover/BundleMap.js';
+import { ConfigDiscovery } from './discover/ConfigDiscovery.js';
+import { ConfigSchemaLoader } from './discover/ConfigSchemaLoader.js';
+import type { ConfigSchemaBundle } from './discover/ConfigSchemaLoader.js';
+import type { ConfigEnums } from './enums/ConfigEnum.js';
+import { WorkbookReader } from './excel/WorkbookReader.js';
+import { ConfigEnumGenerator } from './generate/ConfigEnumGenerator.js';
+import { ConfigManifestGenerator } from './generate/ConfigManifestGenerator.js';
+import { ConfigTypeGenerator } from './generate/ConfigTypeGenerator.js';
+import type { ConfigTableData } from './generate/ConfigTypeGenerator.js';
+import { TableJsonGenerator } from './generate/TableJsonGenerator.js';
+import { CellConverter } from './validate/CellConverter.js';
+import { ConfigSchemaValidator } from './validate/ConfigSchemaValidator.js';
+import type { ConfigSchemas } from './validate/ConfigSchemaValidator.js';
+import { ReferenceValidator } from './validate/ReferenceValidator.js';
 
 export interface ConfigPipelineOptions {
     readonly projectRoot: string;
@@ -61,11 +64,55 @@ export class ConfigPipeline {
     }
 
     public async export(): Promise<ConfigPipelineReport> {
+        const { files, report } = await this.generate();
+        await writeGeneratedFiles(files);
+        return report;
+    }
+
+    public async verifyGenerated(): Promise<ConfigPipelineReport> {
+        const { files, report } = await this.generate();
+        await verifyGeneratedFiles(files, 'npm run config:export');
+        await this.verifyNoRetiredOutputs(report.generatedFiles);
+        return report;
+    }
+
+    private async verifyNoRetiredOutputs(expected: readonly string[]): Promise<void> {
+        const outputRoot = this.getOutputRoot();
+        const bundles = new Set(
+            expected.filter((path) => path.endsWith('manifest.json')).map((path) => dirname(path)),
+        );
+        for (const entry of await readDirectory(outputRoot)) {
+            if (entry.isDirectory() && entry.name.startsWith('config-')) {
+                bundles.add(join(outputRoot, entry.name));
+            }
+        }
+        const expectedPaths = new Set(expected);
+        const retired: string[] = [];
+        for (const bundle of bundles) {
+            for (const entry of await readDirectory(bundle, true)) {
+                const path = join(entry.parentPath, entry.name);
+                const isConfigOutput =
+                    path === join(bundle, 'manifest.json') ||
+                    (path.startsWith(join(bundle, 'tables', '/')) && entry.name.endsWith('.json'));
+                if (entry.isFile() && isConfigOutput && !expectedPaths.has(path)) {
+                    retired.push(`Unexpected generated file: ${path}`);
+                }
+            }
+        }
+        if (retired.length > 0) {
+            throw new Error(`${retired.sort().join('\n')}\nRemove retired generated outputs.`);
+        }
+    }
+
+    private async generate(): Promise<{
+        readonly files: readonly GeneratedFile[];
+        readonly report: ConfigPipelineReport;
+    }> {
         const schemas = await this.loadSchemas();
         const { tables, bundleByTableKey } = await this.loadTables(schemas.enums);
         this.validate(tables, schemas.tables, schemas.enums);
 
-        const generatedFiles: string[] = [];
+        const files: GeneratedFile[] = [];
         const tablesByBundle = new Map<string, ConfigTableData[]>();
         for (const table of tables) {
             const bundle = bundleByTableKey.get(table.tableKey);
@@ -79,8 +126,7 @@ export class ConfigPipeline {
                 'tables',
                 `${relativeOutput}.json`,
             );
-            await this.write(outputPath, this.json.generate(table.rows));
-            generatedFiles.push(outputPath);
+            files.push({ path: outputPath, content: this.json.generate(table.rows) });
 
             const bundleTables = tablesByBundle.get(bundle) ?? [];
             bundleTables.push(table);
@@ -89,17 +135,15 @@ export class ConfigPipeline {
 
         for (const [bundle, bundleTables] of tablesByBundle) {
             const manifestPath = join(this.getOutputRoot(), bundle, 'manifest.json');
-            await this.write(manifestPath, this.manifest.generate(bundleTables));
-            generatedFiles.push(manifestPath);
+            files.push({ path: manifestPath, content: this.manifest.generate(bundleTables) });
         }
 
-        await this.write(
-            this.getTypesPath(),
-            this.types.generate(tables, schemas.tables, schemas.enums),
-        );
-        generatedFiles.push(this.getTypesPath());
+        files.push({
+            path: this.getTypesPath(),
+            content: this.types.generate(tables, schemas.tables, schemas.enums),
+        });
         const generatedConfigRoot = dirname(this.getTypesPath());
-        const generatedArtifacts = [
+        files.push(
             {
                 path: join(generatedConfigRoot, 'ConfigEnums.ts'),
                 content: this.enumGenerator.generate(schemas.enums),
@@ -116,16 +160,15 @@ export class ConfigPipeline {
                 path: join(generatedConfigRoot, 'TableRegistry.ts'),
                 content: this.types.generateTableRegistry(tables),
             },
-        ];
-        for (const artifact of generatedArtifacts) {
-            await this.write(artifact.path, artifact.content);
-            generatedFiles.push(artifact.path);
-        }
+        );
 
         return {
-            tableCount: tables.length,
-            rowCount: tables.reduce((total, table) => total + table.rows.length, 0),
-            generatedFiles,
+            files,
+            report: {
+                tableCount: tables.length,
+                rowCount: tables.reduce((total, table) => total + table.rows.length, 0),
+                generatedFiles: files.map((file) => file.path),
+            },
         };
     }
 
@@ -236,10 +279,16 @@ export class ConfigPipeline {
             )
         );
     }
+}
 
-    private async write(path: string, content: string): Promise<void> {
-        await mkdir(dirname(path), { recursive: true });
-        await writeFile(path, content, 'utf8');
+async function readDirectory(path: string, recursive = false) {
+    try {
+        return await readdir(path, { recursive, withFileTypes: true });
+    } catch (error: unknown) {
+        if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+            return [];
+        }
+        throw error;
     }
 }
 

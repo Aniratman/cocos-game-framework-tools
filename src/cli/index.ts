@@ -1,19 +1,20 @@
 #!/usr/bin/env node
 import { watch } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
-import { InstructionGenerator } from '../ai/InstructionGenerator';
-import { AssetCodePipeline } from '../asset/AssetCodePipeline';
-import { ConfigPipeline } from '../config/ConfigPipeline';
-import { ConfigSchemaInitializer } from '../config/ConfigSchemaInitializer';
-import { CommitMessageVerifier } from '../git/CommitMessageVerifier';
-import { ProjectManifestGenerator } from '../project/ProjectManifestGenerator';
-import { ArchitectureVerifier } from '../quality/ArchitectureVerifier';
-import { NamingVerifier } from '../quality/NamingVerifier';
-import { loadSourceFiles } from '../quality/SourceFileLoader';
-import { TypeOnlyImportVerifier } from '../quality/TypeOnlyImportVerifier';
+import { InstructionGenerator } from '../ai/InstructionGenerator.js';
+import { AssetCodePipeline } from '../asset/AssetCodePipeline.js';
+import { ConfigPipeline } from '../config/ConfigPipeline.js';
+import { ConfigSchemaInitializer } from '../config/ConfigSchemaInitializer.js';
+import { CommitMessageVerifier } from '../git/CommitMessageVerifier.js';
+import { ProjectManifestGenerator } from '../project/ProjectManifestGenerator.js';
+import { ArchitectureVerifier } from '../quality/ArchitectureVerifier.js';
+import { NamingVerifier } from '../quality/NamingVerifier.js';
+import { loadSourceFiles } from '../quality/SourceFileLoader.js';
+import { TypeOnlyImportVerifier } from '../quality/TypeOnlyImportVerifier.js';
 
-import { CommandDispatcher } from './CommandDispatcher';
+import { CommandDispatcher } from './CommandDispatcher.js';
 
 export const CLI_NAME = 'game-framework-tools';
 
@@ -36,6 +37,10 @@ const COMMIT_SCOPES = [
 // eslint-disable-next-line max-lines-per-function
 async function main(): Promise<void> {
     const [command, ...args] = process.argv.slice(2);
+    if (command === '--help' || command === '-h') {
+        process.stdout.write(`${usage()}\n`);
+        return;
+    }
     if (command === undefined) {
         process.stderr.write(`${usage()}\n`);
         process.exitCode = 1;
@@ -76,6 +81,7 @@ async function main(): Promise<void> {
         const root = resolve(options.root ?? process.cwd());
         const tables = join(root, 'configs', 'tables');
         let timer: NodeJS.Timeout | null = null;
+        let pendingExport = Promise.resolve();
 
         const exportConfig = async (): Promise<void> => {
             try {
@@ -96,7 +102,7 @@ async function main(): Promise<void> {
                 clearTimeout(timer);
             }
             timer = setTimeout(() => {
-                void exportConfig();
+                pendingExport = pendingExport.then(exportConfig);
             }, 200);
         });
 
@@ -150,7 +156,8 @@ async function main(): Promise<void> {
         const options = parseArgs(commandArgs);
         const root = resolve(options.root ?? process.cwd());
         const files = await loadSourceFiles(root, ['assets/scripts', 'tools/framework/src']);
-        const report = new ArchitectureVerifier().verify(files);
+        const aliases = await readImportAliases(root);
+        const report = new ArchitectureVerifier().verify(files, aliases);
         const typeOnlyImports = new TypeOnlyImportVerifier().verify(files);
         if (!report.ok || !typeOnlyImports.ok) {
             for (const issue of [...report.issues, ...typeOnlyImports.issues]) {
@@ -165,22 +172,30 @@ async function main(): Promise<void> {
         const options = parseArgs(commandArgs);
         const codes = await new AssetCodePipeline({
             projectRoot: resolve(options.root ?? process.cwd()),
-        }).allocate();
+        }).verifyGenerated();
         process.stdout.write(`Asset code verification passed: ${codes.size} active assets\n`);
+        return 0;
+    });
+    dispatcher.register('verify:generated', async (commandArgs) => {
+        const options = parseArgs(commandArgs);
+        const root = resolve(options.root ?? process.cwd());
+        const config = await verifyGenerated(root);
+        process.stdout.write(`Generated configuration verified: ${config.tableCount} tables\n`);
         return 0;
     });
     dispatcher.register('verify:all', async (commandArgs) => {
         const options = parseArgs(commandArgs);
         const root = resolve(options.root ?? process.cwd());
-        const config = await new ConfigPipeline({
-            projectRoot: root,
-        }).check();
+        const config = await verifyGenerated(root);
         const codes = await new AssetCodePipeline({
             projectRoot: root,
-        }).allocate();
+        }).verifyGenerated();
         const files = await loadSourceFiles(root, ['assets/scripts', 'tools/framework/src']);
         const naming = new NamingVerifier().verify(files);
-        const architecture = new ArchitectureVerifier().verify(files);
+        const architecture = new ArchitectureVerifier().verify(
+            files,
+            await readImportAliases(root),
+        );
         const typeOnlyImports = new TypeOnlyImportVerifier().verify(files);
         if (!naming.ok || !architecture.ok || !typeOnlyImports.ok) {
             for (const issue of [
@@ -217,6 +232,32 @@ async function main(): Promise<void> {
     process.exitCode = await dispatcher.dispatch(command, args);
 }
 
+async function readImportAliases(root: string): Promise<Readonly<Record<string, string>>> {
+    const importMap: unknown = JSON.parse(await readFile(join(root, 'import-map.json'), 'utf8'));
+    if (
+        typeof importMap !== 'object' ||
+        importMap === null ||
+        !('imports' in importMap) ||
+        typeof importMap.imports !== 'object' ||
+        importMap.imports === null
+    ) {
+        throw new Error('Invalid project import map');
+    }
+    return Object.fromEntries(
+        Object.entries(importMap.imports).filter(
+            (entry): entry is [string, string] => typeof entry[1] === 'string',
+        ),
+    );
+}
+
+async function verifyGenerated(projectRoot: string) {
+    const [config] = await Promise.all([
+        new ConfigPipeline({ projectRoot }).verifyGenerated(),
+        new ProjectManifestGenerator({ projectRoot }).verifyGenerated(),
+    ]);
+    return config;
+}
+
 function parseArgs(args: readonly string[]): Readonly<Record<string, string>> {
     const options: Record<string, string> = {};
     for (let index = 0; index < args.length; index += 1) {
@@ -250,7 +291,8 @@ function usage(): string {
         '  verify:commit-message    Validate a Conventional Commit message',
         '  verify:naming            Validate TypeScript file and type naming',
         '  verify:architecture      Validate module and platform boundaries',
-        '  verify:asset-codes       Validate and refresh asset codes',
+        '  verify:asset-codes       Verify the generated asset code registry',
+        '  verify:generated         Verify generated Excel and project manifest outputs',
         '  verify:all               Validate configuration, naming, architecture and asset codes',
         '  ai:sync                  Generate Codex, Claude Code and Cursor instructions',
         '  project:generate        Generate project bundle and module manifests',

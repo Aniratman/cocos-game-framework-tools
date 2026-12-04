@@ -1,4 +1,4 @@
-import type { ConfigEnumValue, ConfigEnums } from '../enums/ConfigEnum';
+import type { ConfigEnumValue, ConfigEnums } from '../enums/ConfigEnum.js';
 
 const HEADER = `/**
  * 自动生成文件，请勿手工修改。

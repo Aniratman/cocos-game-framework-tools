@@ -1,10 +1,10 @@
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
 
-import { parseConfigEnumType } from './enums/ConfigEnum';
-import type { ConfigEnumValue } from './enums/ConfigEnum';
-import { WorkbookReader } from './excel/WorkbookReader';
-import type { WorkbookSheet } from './excel/WorkbookReader';
+import { parseConfigEnumType } from './enums/ConfigEnum.js';
+import type { ConfigEnumValue } from './enums/ConfigEnum.js';
+import { WorkbookReader } from './excel/WorkbookReader.js';
+import type { WorkbookSheet } from './excel/WorkbookReader.js';
 
 export interface ConfigSchemaInitializerOptions {
     readonly projectRoot: string;

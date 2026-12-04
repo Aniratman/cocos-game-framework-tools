@@ -6,12 +6,12 @@ import type {
     ConfigEnumMember,
     ConfigEnums,
     ConfigEnumValue,
-} from '../enums/ConfigEnum';
+} from '../enums/ConfigEnum.js';
 import type {
     ConfigFieldSchema,
     ConfigSchemas,
     ConfigTableSchema,
-} from '../validate/ConfigSchemaValidator';
+} from '../validate/ConfigSchemaValidator.js';
 
 const ENUM_NAME = /^[A-Z][A-Za-z0-9]*$/;
 

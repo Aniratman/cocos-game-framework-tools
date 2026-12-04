@@ -3,6 +3,40 @@ import { describe, expect, it } from 'vitest';
 import { ArchitectureVerifier } from '../../src/quality/ArchitectureVerifier';
 
 describe('architecture verifier', () => {
+    it('resolves relative imports and aliases to find deep imports and runtime cycles', () => {
+        const modules = 'assets/scripts/framework/modules';
+        const report = new ArchitectureVerifier().verify(
+            [
+                {
+                    path: `${modules}/first/index.ts`,
+                    content: "export { second } from '@framework/input';",
+                },
+                {
+                    path: `${modules}/second/index.ts`,
+                    content: "export { first as second } from '../first/Private';",
+                },
+                {
+                    path: `${modules}/first/Private.ts`,
+                    content: "export { second as first } from '../second';",
+                },
+            ],
+            { '@framework/input': `./${modules}/second/index.ts` },
+        );
+
+        expect(report.issues.map((issue) => issue.code)).toEqual(
+            expect.arrayContaining(['deep-module-import', 'runtime-import-cycle']),
+        );
+    });
+
+    it('does not report cycles through type-only imports', () => {
+        const report = new ArchitectureVerifier().verify([
+            { path: 'a.ts', content: "import { type B } from './b'; export type A = B;" },
+            { path: 'b.ts', content: "export { type A as B } from './a';" },
+        ]);
+
+        expect(report.ok).toBe(true);
+    });
+
     it('rejects framework deep imports and domain Cocos dependencies', () => {
         const dbUrl = ['db:', '//assets/x'].join('');
         const deepModule = ['@framework', 'modules', 'guide'].join('/');
@@ -26,7 +60,7 @@ describe('architecture verifier', () => {
     it('allows wx access only in the adapter boundary', () => {
         const report = new ArchitectureVerifier().verify([
             {
-                path: 'assets/scripts/framework/adapters/wechat/WechatPlatformService.ts',
+                path: 'assets/scripts/framework/adapters/platform/wechat/WechatPlatformService.ts',
                 content: 'scope.wx.onShow();',
             },
             {
@@ -41,7 +75,7 @@ describe('architecture verifier', () => {
     it('allows tt access only in the ByteDance adapter boundary', () => {
         const report = new ArchitectureVerifier().verify([
             {
-                path: 'assets/scripts/framework/adapters/bytedance/ByteDancePlatformService.ts',
+                path: 'assets/scripts/framework/adapters/platform/bytedance/ByteDancePlatformService.ts',
                 content: 'scope.tt.onShow();',
             },
             {

@@ -1,4 +1,4 @@
-import type { AssetCodeLayoutDefinition } from './AssetCodeLayout';
+import type { AssetCodeLayoutDefinition } from './AssetCodeLayout.js';
 
 export interface AssetCodeParts {
     readonly layoutVersion: number;

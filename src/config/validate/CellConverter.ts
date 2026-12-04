@@ -1,5 +1,5 @@
-import { parseConfigEnumType } from '../enums/ConfigEnum';
-import type { ConfigEnums } from '../enums/ConfigEnum';
+import { parseConfigEnumType } from '../enums/ConfigEnum.js';
+import type { ConfigEnums } from '../enums/ConfigEnum.js';
 
 export type CellConversionResult =
     | { readonly ok: true; readonly value: unknown }

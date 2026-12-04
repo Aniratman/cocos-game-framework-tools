@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import type { ConfigTableData } from './ConfigTypeGenerator';
+import type { ConfigTableData } from './ConfigTypeGenerator.js';
 
 export class ConfigManifestGenerator {
     public generate(tables: readonly ConfigTableData[]): string {

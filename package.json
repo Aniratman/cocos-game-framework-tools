@@ -7,6 +7,7 @@
         "game-framework-tools": "./dist/src/cli/index.js"
     },
     "scripts": {
+        "prepare": "husky",
         "build": "tsc -p tsconfig.json",
         "cli": "tsx src/cli/index.ts",
         "test": "vitest run",
@@ -15,7 +16,11 @@
         "format": "prettier --write .",
         "format:check": "prettier --check .",
         "verify:types": "tsc --noEmit -p tsconfig.json",
-        "verify": "npm run format:check && npm run lint && npm run verify:types && npm test"
+        "verify": "npm run format:check && npm run lint && npm run build && node dist/src/cli/index.js --help && npm test"
+    },
+    "lint-staged": {
+        "*.{ts,tsx}": "eslint --fix --max-warnings=0",
+        "*": "prettier --write --ignore-unknown"
     },
     "devDependencies": {
         "@types/node": "latest",
@@ -26,6 +31,8 @@
         "eslint-config-prettier": "^10.1.9",
         "eslint-import-resolver-typescript": "^4.4.5",
         "eslint-plugin-import": "^2.32.0",
+        "husky": "^9.1.7",
+        "lint-staged": "^16.4.0",
         "prettier": "latest",
         "tsx": "latest",
         "typescript": "5.7.3",

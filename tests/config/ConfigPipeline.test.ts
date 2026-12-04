@@ -1,14 +1,28 @@
-import { mkdir, rename, writeFile } from 'node:fs/promises';
+import type { PathLike } from 'node:fs';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfigPipeline } from '../../src/config/ConfigPipeline';
 import { createWorkbookFixture, removeWorkbookFixture } from '../support/WorkbookFixture';
 
 const directories: string[] = [];
+const { failRename } = vi.hoisted(() => ({ failRename: vi.fn<(path: string) => void>() }));
+
+vi.mock(import('node:fs/promises'), async (importOriginal) => {
+    const actual = await importOriginal();
+    return {
+        ...actual,
+        rename: async (source: PathLike, target: PathLike) => {
+            failRename(String(target));
+            await actual.rename(source, target);
+        },
+    };
+});
 
 afterEach(async () => {
+    failRename.mockReset();
     await Promise.all(directories.splice(0).map(removeWorkbookFixture));
 });
 
@@ -60,22 +74,49 @@ describe('Config pipeline', () => {
             'utf8',
         );
 
-        const report = await new ConfigPipeline({
+        const pipeline = new ConfigPipeline({
             projectRoot: fixture.directory,
-        }).export();
+        });
 
-        expect(report.generatedFiles).toContain(
-            join(
-                fixture.directory,
-                'assets',
-                'bundles',
-                'config-custom',
-                'tables',
-                'custom',
-                'test',
-                'Config.json',
-            ),
+        const tablePath = join(
+            fixture.directory,
+            'assets',
+            'bundles',
+            'config-custom',
+            'tables',
+            'custom',
+            'test',
+            'Config.json',
         );
+        await expect(pipeline.verifyGenerated()).rejects.toThrow(/Missing.*Config\.json/);
+        const report = await pipeline.export();
+        expect(report.generatedFiles).toContain(tablePath);
+        await expect(pipeline.verifyGenerated()).resolves.toEqual(report);
+
+        const retiredTablePath = join(dirname(tablePath), 'Retired.json');
+        await writeFile(retiredTablePath, '[]\n', 'utf8');
+        await expect(pipeline.verifyGenerated()).rejects.toThrow(/Unexpected.*Retired\.json/);
+        await expect(readFile(retiredTablePath, 'utf8')).resolves.toBe('[]\n');
+        await rm(retiredTablePath);
+
+        await writeFile(tablePath, 'stale', 'utf8');
+        await expect(pipeline.verifyGenerated()).rejects.toThrow(/Stale.*Config\.json/);
+        await expect(readFile(tablePath, 'utf8')).resolves.toBe('stale');
+
+        const typesPath = join(fixture.directory, 'assets/scripts/generated/config/ConfigTypes.ts');
+        failRename.mockImplementation((target) => {
+            if (target === typesPath) {
+                throw new Error('output is locked');
+            }
+        });
+        await expect(pipeline.export()).rejects.toThrow('output is locked');
+        await expect(readFile(tablePath, 'utf8')).resolves.toBe('stale');
+        failRename.mockReset();
+
+        await rm(dirname(typesPath), { recursive: true });
+        await writeFile(dirname(typesPath), 'blocked output directory', 'utf8');
+        await expect(pipeline.export()).rejects.toThrow();
+        await expect(readFile(tablePath, 'utf8')).resolves.toBe('stale');
     });
 
     it('exports direct enum types without an enum workbook', async () => {

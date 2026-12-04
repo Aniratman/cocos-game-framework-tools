@@ -1,0 +1,3 @@
+set -e
+message=$(git stripspace --strip-comments < "$1")
+COMMIT_MESSAGE="$message" npm run --silent cli -- verify:commit-message

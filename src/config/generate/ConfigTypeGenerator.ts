@@ -1,10 +1,10 @@
-import { parseConfigEnumType } from '../enums/ConfigEnum';
-import type { ConfigEnums } from '../enums/ConfigEnum';
+import { parseConfigEnumType } from '../enums/ConfigEnum.js';
+import type { ConfigEnums } from '../enums/ConfigEnum.js';
 import type {
     ConfigFieldSchema,
     ConfigSchemas,
     ConfigTableSchema,
-} from '../validate/ConfigSchemaValidator';
+} from '../validate/ConfigSchemaValidator.js';
 
 export interface ConfigTableData {
     readonly tableKey: string;

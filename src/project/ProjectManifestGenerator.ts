@@ -1,7 +1,9 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 
 import { format } from 'prettier';
+
+import { verifyGeneratedFiles, writeGeneratedFiles } from '../generate/GeneratedFiles.js';
 
 export type ProjectBundlePhase = 'boot' | 'run';
 
@@ -52,14 +54,20 @@ export class ProjectManifestGenerator {
     }
 
     public async write(): Promise<readonly string[]> {
-        const written: string[] = [];
-        for (const target of await this.generate()) {
-            const path = join(this.options.projectRoot, target.path);
-            await mkdir(dirname(path), { recursive: true });
-            await writeFile(path, target.content, 'utf8');
-            written.push(path);
-        }
-        return written;
+        const targets = await this.resolveTargets();
+        await writeGeneratedFiles(targets);
+        return targets.map((target) => target.path);
+    }
+
+    public async verifyGenerated(): Promise<readonly string[]> {
+        return verifyGeneratedFiles(await this.resolveTargets(), 'npm run project:generate');
+    }
+
+    private async resolveTargets(): Promise<readonly GeneratedProjectManifest[]> {
+        return (await this.generate()).map((target) => ({
+            ...target,
+            path: join(this.options.projectRoot, target.path),
+        }));
     }
 
     private readManifest(): Promise<string> {

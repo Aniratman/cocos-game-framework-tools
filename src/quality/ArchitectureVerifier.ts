@@ -1,4 +1,5 @@
-import type { SourceFileInput } from './NamingVerifier';
+import { verifyImportGraph } from './ImportGraph.js';
+import type { SourceFileInput } from './NamingVerifier.js';
 
 export interface ArchitectureIssue {
     readonly code: string;
@@ -19,8 +20,11 @@ const DIRECT_WECHAT_ACCESS = /\bwx\s*\./;
 const DIRECT_BYTEDANCE_ACCESS = /\btt\s*\./;
 
 export class ArchitectureVerifier {
-    public verify(files: readonly SourceFileInput[]): ArchitectureReport {
-        const issues: ArchitectureIssue[] = [];
+    public verify(
+        files: readonly SourceFileInput[],
+        aliases: Readonly<Record<string, string>> = {},
+    ): ArchitectureReport {
+        const issues = verifyImportGraph(files, aliases);
         for (const file of files) {
             const normalized = file.path.replaceAll('\\', '/');
             if (DEEP_MODULE_IMPORT.test(file.content)) {
@@ -48,7 +52,7 @@ export class ArchitectureVerifier {
                 });
             }
             if (
-                !normalized.includes('/framework/adapters/wechat/') &&
+                !normalized.includes('/framework/adapters/platform/wechat/') &&
                 DIRECT_WECHAT_ACCESS.test(file.content)
             ) {
                 issues.push({
@@ -58,7 +62,7 @@ export class ArchitectureVerifier {
                 });
             }
             if (
-                !normalized.includes('/framework/adapters/bytedance/') &&
+                !normalized.includes('/framework/adapters/platform/bytedance/') &&
                 DIRECT_BYTEDANCE_ACCESS.test(file.content)
             ) {
                 issues.push({

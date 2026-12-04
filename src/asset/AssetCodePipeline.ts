@@ -1,12 +1,13 @@
-import { mkdir, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 
-import { WorkbookReader } from '../config/excel/WorkbookReader';
+import { WorkbookReader } from '../config/excel/WorkbookReader.js';
+import { verifyGeneratedFiles, writeGeneratedFiles } from '../generate/GeneratedFiles.js';
+import type { GeneratedFile } from '../generate/GeneratedFiles.js';
 
-import { AssetCodeCodec } from './AssetCodeCodec';
-import { AssetCodeLayout } from './AssetCodeLayout';
-import { AssetCodeRegistry } from './AssetCodeRegistry';
-import type { AssetCodeEntry } from './AssetCodeRegistry';
+import { AssetCodeCodec } from './AssetCodeCodec.js';
+import { AssetCodeLayout } from './AssetCodeLayout.js';
+import { AssetCodeRegistry } from './AssetCodeRegistry.js';
+import type { AssetCodeEntry } from './AssetCodeRegistry.js';
 
 export interface AssetCodePipelineOptions {
     readonly projectRoot: string;
@@ -18,6 +19,21 @@ export class AssetCodePipeline {
     public constructor(private readonly options: AssetCodePipelineOptions) {}
 
     public async allocate(): Promise<ReadonlyMap<string, number>> {
+        const { codes, file } = await this.generate();
+        await writeGeneratedFiles([file]);
+        return codes;
+    }
+
+    public async verifyGenerated(): Promise<ReadonlyMap<string, number>> {
+        const { codes, file } = await this.generate();
+        await verifyGeneratedFiles([file], 'npm run asset:allocate');
+        return codes;
+    }
+
+    private async generate(): Promise<{
+        readonly codes: ReadonlyMap<string, number>;
+        readonly file: GeneratedFile;
+    }> {
         const workbookPath = join(
             this.options.projectRoot,
             'configs',
@@ -76,19 +92,11 @@ export class AssetCodePipeline {
             'identity',
             'AssetCodeRegistry.json',
         );
-        await mkdir(dirname(outputPath), { recursive: true });
-        await writeFile(
-            outputPath,
-            `${JSON.stringify(
-                {
-                    version: registry.version,
-                    assets: registry.assets,
-                },
-                null,
-                4,
-            )}\n`,
-            'utf8',
-        );
-        return codes;
+        const content = `${JSON.stringify(
+            { version: registry.version, assets: registry.assets },
+            null,
+            4,
+        )}\n`;
+        return { codes, file: { path: outputPath, content } };
     }
 }

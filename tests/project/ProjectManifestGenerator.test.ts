@@ -43,9 +43,12 @@ describe('Project manifest generator', () => {
             'utf8',
         );
 
-        const files = await new ProjectManifestGenerator({
+        const generator = new ProjectManifestGenerator({
             projectRoot: directory,
-        }).write();
+        });
+        await expect(generator.verifyGenerated()).rejects.toThrow(/Missing.*ProjectManifest\.ts/);
+        const files = await generator.write();
+        await expect(generator.verifyGenerated()).resolves.toEqual(files);
         const output = await readFile(
             join(directory, 'assets/scripts/generated/project/ProjectManifest.ts'),
             'utf8',
@@ -55,6 +58,13 @@ describe('Project manifest generator', () => {
         expect(output).toContain('"config-common"');
         expect(output).toContain('"app-lifecycle"');
         expect(output).toContain('"input"');
+        const [target] = files;
+        expect(target).toBeDefined();
+        if (target !== undefined) {
+            await writeFile(target, 'stale', 'utf8');
+            await expect(generator.verifyGenerated()).rejects.toThrow(/Stale.*ProjectManifest\.ts/);
+            await expect(readFile(target, 'utf8')).resolves.toBe('stale');
+        }
     });
 
     it('keeps the committed generated manifest synchronized with project config', async () => {
