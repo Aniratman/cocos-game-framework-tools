@@ -1,0 +1,4 @@
+set -e
+npm exec -- lint-staged --concurrent false
+git diff --cached --check
+npm run lint

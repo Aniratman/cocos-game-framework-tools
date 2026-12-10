@@ -1,0 +1,43 @@
+{
+    "name": "cocos-game-framework-tools",
+    "version": "0.1.0",
+    "private": true,
+    "type": "module",
+    "bin": {
+        "game-framework-tools": "./dist/src/cli/index.js"
+    },
+    "scripts": {
+        "prepare": "husky",
+        "build": "npm run verify:types && esbuild src/cli/index.ts --bundle --platform=node --format=esm --packages=external --target=es2022 --outfile=dist/src/cli/index.js",
+        "cli": "tsx src/cli/index.ts",
+        "test": "vitest run",
+        "lint": "eslint . --ext .ts --max-warnings=0",
+        "lint:fix": "eslint . --ext .ts --fix",
+        "format": "prettier --write .",
+        "format:check": "prettier --check .",
+        "verify:types": "tsc --noEmit -p tsconfig.json",
+        "verify": "npm run format:check && npm run lint && npm run build && node dist/src/cli/index.js --help && npm test"
+    },
+    "lint-staged": {
+        "*.{ts,tsx}": "eslint --fix --max-warnings=0",
+        "*": "prettier --write --ignore-unknown"
+    },
+    "devDependencies": {
+        "@types/node": "latest",
+        "@typescript-eslint/eslint-plugin": "^8.74.0",
+        "@typescript-eslint/parser": "^8.74.0",
+        "esbuild": "^0.28.2",
+        "eslint": "^8.57.1",
+        "eslint-config-prettier": "^10.1.9",
+        "eslint-import-resolver-typescript": "^4.4.5",
+        "eslint-plugin-import": "^2.32.0",
+        "exceljs": "latest",
+        "husky": "^9.1.7",
+        "lint-staged": "^16.4.0",
+        "prettier": "latest",
+        "tsx": "latest",
+        "typescript": "5.7.3",
+        "vitest": "latest",
+        "zod": "latest"
+    }
+}
